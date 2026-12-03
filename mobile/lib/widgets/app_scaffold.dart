@@ -4,6 +4,7 @@ import '../routes.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
 import 'app_icon.dart';
+import '../brand.dart';
 
 /// Widest a column of app content gets on tablets and in landscape.
 const kContentMaxWidth = 640.0;
@@ -96,7 +97,7 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
   }) : brand = false;
 
   const AppHeader.brand({super.key})
-    : title = '[BRAND]',
+    : title = brandName,
       brand = true,
       back = false,
       trailing = null;

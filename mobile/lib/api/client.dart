@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'token_store.dart';
+import '../brand.dart';
 
 /// Base URL of the Onvo API. Override with `--dart-define=API_URL=https://…`.
 /// The Android emulator reaches the host machine at 10.0.2.2.
@@ -23,7 +24,7 @@ class ApiException implements Exception {
 String errorText(Object? e) => switch (e) {
       ApiException(:final message) => message,
       TimeoutException() => 'The server took too long to answer. Try again.',
-      _ => 'Could not reach [BRAND]. Check your connection and try again.',
+      _ => 'Could not reach $brandName. Check your connection and try again.',
     };
 
 typedef Json = Map<String, dynamic>;

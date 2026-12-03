@@ -14,6 +14,7 @@
     "db:reset": "prisma migrate reset --force && tsx prisma/seed.ts",
     "totp": "tsx scripts/totp.ts",
     "vaultody:keys": "tsx scripts/vaultody-keys.ts",
+    "admin:create": "tsx scripts/admin-create.ts",
     "test": "vitest run",
     "postinstall": "prisma generate"
   },
@@ -25,15 +26,20 @@
     "@prisma/client": "^7.10.1",
     "bcryptjs": "^3.0.3",
     "dotenv": "^18.0.10",
+    "fast-json-stable-stringify": "^2.1.0",
     "fastify": "^5.12.8",
     "jose": "^6.2.19",
+    "jsonwebtoken": "^9.0.3",
+    "nodemailer": "^7.0.13",
     "otplib": "^13.6.0",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
+    "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^26.6.11",
+    "@types/nodemailer": "^8.0.2",
     "@types/ws": "^8.18.2",
     "prisma": "^7.10.1",
     "tsx": "^4.23.15",

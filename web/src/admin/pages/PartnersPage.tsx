@@ -19,6 +19,9 @@ interface Partner {
   mode: 'LIVE' | 'SANDBOX';
   successRate: number;
   lastWebhookAt: string | null;
+  integration: 'simulator' | 'live' | 'unavailable';
+  webhookUrl: string;
+  assetCodes: Record<string, string>;
 }
 interface Routing {
   rankBy: 'receive' | 'weighted' | 'margin';
@@ -45,6 +48,7 @@ export function PartnersPage() {
   const [rules, setRules] = useState<Routing | null>(null);
   const [adding, setAdding] = useState(false);
   const [overriding, setOverriding] = useState(false);
+  const [codesFor, setCodesFor] = useState<Partner | null>(null);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
@@ -98,6 +102,16 @@ export function PartnersPage() {
                   <td>
                     <span style={{ display: 'block', fontWeight: 600 }}>{p.name}</span>
                     <span className="cell-sub">{p.via}</span>
+                    <span style={{ display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <Pill tone={p.integration === 'live' ? 'success' : p.integration === 'unavailable' ? 'danger' : 'neutral'}>
+                        {p.integration === 'live' ? 'Connected' : p.integration === 'unavailable' ? 'No keys / integration' : 'Simulator'}
+                      </Pill>
+                      {p.integration !== 'simulator' && (
+                        <button type="button" className="link-btn" onClick={() => setCodesFor(p)}>
+                          Asset codes
+                        </button>
+                      )}
+                    </span>
                   </td>
                   <td>{[p.supportsBuy && 'Buy', p.supportsSell && 'sell'].filter(Boolean).join(', ').replace(/^sell/, 'Sell')}</td>
                   <td className={`r num ${p.successRate < 85 ? 'text-danger' : ''}`} style={{ fontWeight: 600 }}>
@@ -145,6 +159,20 @@ export function PartnersPage() {
           </table>
         </div>
       </Card>
+
+      {data?.partners.some((p) => p.integration !== 'simulator') && (
+        <Card title="Webhook addresses" sub="Paste each address into the partner's dashboard (webhook / callback URL)." labelledBy="hooks" className="mt-20">
+          {data.partners
+            .filter((p) => p.integration !== 'simulator' && p.id !== 'ramp')
+            .map((p) => (
+              <div key={p.id} className="kv-row">
+                <span>{p.name}</span>
+                <code style={{ fontSize: 12.5, wordBreak: 'break-all' }}>{p.webhookUrl}</code>
+              </div>
+            ))}
+          <p className="cell-sub" style={{ marginTop: 8 }}>Ramp needs no setting: each checkout carries its own webhook address. Sumsub: {data.partners[0]?.webhookUrl.replace(/partners\/.*$/, 'kyc/sumsub')}</p>
+        </Card>
+      )}
 
       <div className="grid-auto">
         <Card title="Routing rules" labelledBy="rules">
@@ -208,6 +236,7 @@ export function PartnersPage() {
         </Card>
       </div>
 
+      {codesFor && <AssetCodes partner={codesFor} onClose={() => setCodesFor(null)} onSaved={reload} />}
       {adding && <AddPartner onClose={() => setAdding(false)} onSaved={reload} />}
       {overriding && data && <AddOverride partners={data.partners} onClose={() => setOverriding(false)} onSaved={reload} />}
     </>
@@ -340,6 +369,53 @@ function AddOverride({ partners, onClose, onSaved }: { partners: Partner[]; onCl
             </select>
           </div>
         )}
+      </div>
+      <ErrorNote error={save.error} />
+    </Modal>
+  );
+}
+
+const ASSETS = ['USDT_TRC20', 'USDT_ERC20', 'USDT_BEP20', 'USDC_TRC20', 'USDC_ERC20', 'USDC_BEP20', 'BTC'];
+const CODE_HINT: Record<string, string> = {
+  transak: 'SYMBOL:network, as Transak lists it (for example USDT:tron).',
+  moonpay: 'The currency code shown in your MoonPay Dashboard (for example usdt_trx).',
+  ramp: 'CHAIN_SYMBOL, as Ramp lists it (for example ETH_USDT).',
+};
+
+function AssetCodes({ partner, onClose, onSaved }: { partner: Partner; onClose: () => void; onSaved: () => Promise<void> }) {
+  const [codes, setCodes] = useState<Record<string, string>>(() => Object.fromEntries(ASSETS.map((a) => [a, partner.assetCodes[a] ?? ''])));
+  const save = useAction(async () => {
+    await request(`/admin/v1/partners/${partner.id}/asset-codes`, { as: 'staff', method: 'PUT', body: { codes } });
+    await onSaved();
+    onClose();
+  });
+  return (
+    <Modal
+      title={`${partner.name} asset codes`}
+      onClose={onClose}
+      actions={
+        <>
+          <button type="button" className="btn btn--secondary btn--md" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn btn--primary btn--md" disabled={save.busy} onClick={() => void save.run()}>
+            Save codes
+          </button>
+        </>
+      }
+    >
+      <p style={{ marginTop: 8, fontSize: 13.5 }} className="muted">
+        {CODE_HINT[partner.id] ?? 'How this partner names each asset.'} Leave a field empty to stop offering that asset through {partner.name}.
+      </p>
+      <div className="form-grid">
+        {ASSETS.map((a) => (
+          <div key={a}>
+            <label htmlFor={`code-${a}`} className="field-label">
+              {a.replace('_', ' (') + (a.includes('_') ? ')' : '')}
+            </label>
+            <input id={`code-${a}`} className="input" value={codes[a]} onChange={(e) => setCodes({ ...codes, [a]: e.target.value })} />
+          </div>
+        ))}
       </div>
       <ErrorNote error={save.error} />
     </Modal>

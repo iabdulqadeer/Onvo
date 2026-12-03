@@ -27,6 +27,8 @@ interface Alert {
 interface Data {
   alerts: Alert[];
   blocked: { code: string; name: string }[];
+  blockedAddresses: { address: string; reason: string }[];
+  screeningVendor: string;
   travel: { id: string; ref: string; direction: string; counterparty: string; status: string }[];
 }
 
@@ -48,6 +50,7 @@ export function CompliancePage() {
   const [picked, setPicked] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [editing, setEditing] = useState(false);
+  const [editingAddresses, setEditingAddresses] = useState(false);
   const sel = data?.alerts.find((a) => a.id === picked) ?? data?.alerts[0];
   useEffect(() => setNote(''), [sel?.id]);
 
@@ -164,6 +167,21 @@ export function CompliancePage() {
             </button>
           )}
         </Card>
+        <Card title="Blocked addresses" sub={`No buy is delivered to, and no withdrawal is sent to, these addresses. Screening: ${data?.screeningVendor ?? ''}.`} labelledBy="baddr">
+          {data && data.blockedAddresses.length === 0 && <p className="cell-sub">No addresses yet.</p>}
+          {data?.blockedAddresses.slice(0, 8).map((b) => (
+            <div key={b.address} className="kv-row">
+              <code style={{ fontSize: 12.5, wordBreak: 'break-all' }}>{b.address}</code>
+              <span className="cell-sub">{b.reason}</span>
+            </div>
+          ))}
+          {data && data.blockedAddresses.length > 8 && <p className="cell-sub">and {data.blockedAddresses.length - 8} more</p>}
+          {mayClear && (
+            <button type="button" className="btn btn--secondary btn--md" style={{ marginTop: 12 }} onClick={() => setEditingAddresses(true)}>
+              Edit addresses
+            </button>
+          )}
+        </Card>
         <Card title="Travel Rule messages" labelledBy="tr">
           {data?.travel.map((t) => (
             <div key={t.id} className="kv-row">
@@ -181,6 +199,7 @@ export function CompliancePage() {
         </Card>
       </div>
 
+      {editingAddresses && data && <AddressesModal current={data.blockedAddresses} onClose={() => setEditingAddresses(false)} onSaved={reload} />}
       {editing && data && <BlockedModal current={data.blocked.map((b) => b.code)} onClose={() => setEditing(false)} onSaved={reload} />}
     </>
   );
@@ -216,6 +235,45 @@ function BlockedModal({ current, onClose, onSaved }: { current: string[]; onClos
           </label>
         ))}
       </div>
+      <ErrorNote error={save.error} />
+    </Modal>
+  );
+}
+
+function AddressesModal({ current, onClose, onSaved }: { current: { address: string; reason: string }[]; onClose: () => void; onSaved: () => Promise<void> }) {
+  const [text, setText] = useState(current.map((b) => `${b.address}, ${b.reason}`).join('\n'));
+  const entries = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => {
+      const i = l.indexOf(',');
+      return i < 0 ? { address: l, reason: 'Blocked by compliance' } : { address: l.slice(0, i).trim(), reason: l.slice(i + 1).trim() || 'Blocked by compliance' };
+    });
+  const save = useAction(async () => {
+    await request('/admin/v1/blocked-addresses', { as: 'staff', method: 'PUT', body: { entries } });
+    await onSaved();
+    onClose();
+  });
+  return (
+    <Modal
+      title="Blocked addresses"
+      onClose={onClose}
+      actions={
+        <>
+          <button type="button" className="btn btn--secondary btn--md" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn btn--primary btn--md" disabled={save.busy} onClick={() => void save.run()}>
+            Save {entries.length} {entries.length === 1 ? 'address' : 'addresses'}
+          </button>
+        </>
+      }
+    >
+      <label htmlFor="baddr-text" className="field-label" style={{ marginTop: 8 }}>
+        One per line: address, reason
+      </label>
+      <textarea id="baddr-text" className="input" rows={10} style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 13 }} value={text} onChange={(e) => setText(e.target.value)} />
       <ErrorNote error={save.error} />
     </Modal>
   );

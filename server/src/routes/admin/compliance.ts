@@ -8,6 +8,8 @@ import { hub } from '../../realtime/hub.ts';
 import { audit } from '../../services/audit.ts';
 import { pushUser } from '../../services/kyc.ts';
 import { csv } from './csv.ts';
+import { screening } from '../../adapters/index.ts';
+import { getSetting, setSetting } from '../../services/settings.ts';
 
 export async function adminComplianceRoutes(app: FastifyInstance) {
   const view = { preHandler: requireStaff('orders.view') };
@@ -23,6 +25,7 @@ export async function adminComplianceRoutes(app: FastifyInstance) {
       prisma.blockedCountry.findMany({ orderBy: { name: 'asc' } }),
       prisma.travelRuleMessage.findMany({ orderBy: { createdAt: 'desc' }, take: 10 }),
     ]);
+    const screeningSettings = await getSetting('screening');
     const rank = { HIGH: 0, MEDIUM: 1, LOW: 2 };
     alerts.sort((a, b) => rank[a.severity] - rank[b.severity] || b.createdAt.getTime() - a.createdAt.getTime());
     return {
@@ -43,6 +46,8 @@ export async function adminComplianceRoutes(app: FastifyInstance) {
         createdAt: a.createdAt.toISOString(),
       })),
       blocked: blocked.map((b) => ({ code: b.code, name: b.name })),
+      blockedAddresses: screeningSettings.blockedAddresses,
+      screeningVendor: screening.vendor,
       travel: travel.map((t) => ({ id: t.id, ref: t.ref, direction: t.direction, counterparty: t.counterparty, status: t.status, at: t.createdAt.toISOString() })),
     };
   });
@@ -96,6 +101,31 @@ export async function adminComplianceRoutes(app: FastifyInstance) {
     await pushUser(a.user.id);
     hub.toStaff('alert.updated', { id: a.id });
     return { ok: true };
+  });
+
+  /** Wallet addresses nobody may deliver to or withdraw to (sanctions lists, fraud reports). */
+  app.put('/blocked-addresses', clear, async (req) => {
+    const { entries } = parse(
+      z.object({ entries: z.array(z.object({ address: z.string().trim().min(10).max(120), reason: z.string().trim().min(2).max(200) })).max(5000) }),
+      req.body,
+    );
+    const seen = new Set<string>();
+    const clean = entries.filter((e) => {
+      const k = e.address.startsWith('0x') ? e.address.toLowerCase() : e.address;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    const before = (await getSetting('screening')).blockedAddresses;
+    await setSetting('screening', { blockedAddresses: clean });
+    await audit(staffActor(req), {
+      category: 'compliance',
+      action: 'blocked_addresses.update',
+      target: 'Blocked addresses',
+      change: `${before.length} → ${clean.length} addresses`,
+    });
+    hub.toStaff('compliance.updated', {});
+    return { blockedAddresses: clean };
   });
 
   app.put('/blocked-countries', clear, async (req) => {

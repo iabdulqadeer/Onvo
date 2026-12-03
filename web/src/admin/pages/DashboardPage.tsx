@@ -51,6 +51,7 @@ export function DashboardPage() {
         />
       </div>
       <ErrorNote error={error} />
+      <Readiness />
 
       <div className="kpis" style={{ ['--min' as string]: '190px' }}>
         {(kpis ?? Array.from({ length: 4 }, (_, i) => ({ label: ['Volume', 'Orders', 'Completion rate', 'Platform revenue'][i]!, value: '', note: '' }))).map((k) => (
@@ -133,5 +134,30 @@ export function DashboardPage() {
         </Card>
       </div>
     </>
+  );
+}
+
+interface ReadinessData {
+  production: boolean;
+  providers: Record<string, string>;
+  livePartners: string[];
+  problems: string[];
+}
+
+/** What still keeps this deployment from serving real customers. Hidden once everything is live. */
+function Readiness() {
+  const { data } = useQuery<ReadinessData>('/admin/v1/system/readiness', { as: 'staff' });
+  if (!data || !data.problems.length) return null;
+  return (
+    <Card title={data.production ? 'Setup problems' : 'Before you go live'} sub="This deployment is not ready for real customers yet." labelledBy="ready" className="mt-20">
+      <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 14, lineHeight: 1.6 }}>
+        {data.problems.map((p) => (
+          <li key={p}>{p}</li>
+        ))}
+      </ul>
+      <p className="cell-sub" style={{ marginTop: 8 }}>
+        Providers now: {Object.entries(data.providers).map(([k, v]) => `${k} ${v}`).join(' · ')}. Keys go in the server's environment file; see DEPLOY.md.
+      </p>
+    </Card>
   );
 }

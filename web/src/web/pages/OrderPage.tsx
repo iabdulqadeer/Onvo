@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { request } from '../../api/client';
 import { dayTime, num, type OrderStatus } from '../../api/format';
 import { useQuery } from '../../api/hooks';
@@ -48,6 +48,19 @@ export function OrderPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const o = q.data?.order;
+
+  // Back from the partner's checkout: hand over what the partner added to the URL; the server checks it with the partner.
+  const [params, setParams] = useSearchParams();
+  const returned = useRef(false);
+  useEffect(() => {
+    if (params.get('from') !== 'partner' || returned.current) return;
+    returned.current = true;
+    const body = Object.fromEntries([...params.entries()].filter(([k]) => k !== 'from'));
+    request<{ order: Order }>(`/v1/orders/${orderId}/partner-return`, { as: 'user', body })
+      .then((r) => q.setData(() => r))
+      .catch(() => undefined)
+      .finally(() => setParams({}, { replace: true }));
+  }, [params, orderId, q, setParams]);
 
   const act = async (path: string) => {
     setBusy(true);
@@ -115,6 +128,31 @@ export function OrderPage() {
                     );
                   })}
                 </ol>
+
+                {o.checkoutUrl && (
+                  <div className="notice">
+                    <p style={{ margin: 0 }}>Finish this order on {o.partnerName}'s secure page.</p>
+                    <button
+                      type="button"
+                      className="btn btn--primary btn--sm"
+                      style={{ marginTop: 8 }}
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        setError(null);
+                        try {
+                          const r = await request<{ url: string }>(`/v1/orders/${orderId}/checkout`, { as: 'user', method: 'POST' });
+                          window.location.assign(r.url);
+                        } catch (e) {
+                          setError(e);
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      Continue to {o.partnerName}
+                    </button>
+                  </div>
+                )}
 
                 {o.status === 'NEEDS_REVIEW' && (
                   <p className="notice">Our team is checking this order. Most checks finish within an hour; you don't need to do anything.</p>

@@ -30,6 +30,8 @@ export function serializeOrder(o: Order & { partner?: Pick<Partner, 'id' | 'name
     txHash: o.txHash,
     explorerUrl: o.txHash ? chain.explorerUrl(a.network, o.txHash) : null,
     depositAddress: o.depositAddress,
+    /** The partner's hosted checkout, while the order still waits for the customer there. */
+    checkoutUrl: o.status === 'AWAITING_PAYMENT' ? o.checkoutUrl : null,
     failureReason: o.failureReason,
     country: o.country,
     statusChangedAt: o.statusChangedAt.toISOString(),

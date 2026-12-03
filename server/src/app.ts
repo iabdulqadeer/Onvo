@@ -25,6 +25,29 @@ import { webhookRoutes } from './routes/webhooks.ts';
 import { ensureAssetRows, ensureTreasuryRows } from './services/custody.ts';
 import { wireKycEvents } from './services/kyc.ts';
 import { ensureDefaultPermissions } from './services/permissions.ts';
+
+/**
+ * Live mode: the partners this build integrates get a row on first start
+ * (switched on only when their keys are set). Existing rows are left alone.
+ */
+async function ensurePartnerRows() {
+  if (config.PARTNER_PROVIDER !== 'live') return;
+  const { livePartnerIds } = await import('./adapters/index.ts');
+  const ready = new Set(livePartnerIds());
+  const rows = [
+    { id: 'transak', name: 'Transak', via: 'Direct API', supportsSell: true, methods: ['Card', 'Apple Pay', 'Google Pay', 'Bank transfer'], weight: 40 },
+    { id: 'moonpay', name: 'MoonPay', via: 'Direct API', supportsSell: true, methods: ['Card', 'Apple Pay', 'Google Pay', 'Bank transfer'], weight: 30 },
+    { id: 'ramp', name: 'Ramp', via: 'Direct API', supportsSell: false, methods: ['Card', 'Apple Pay', 'Google Pay', 'Bank transfer'], weight: 20 },
+    { id: 'banxa', name: 'Banxa', via: 'Not connected yet', supportsSell: true, methods: ['Card', 'Bank transfer'], weight: 10 },
+  ];
+  for (const r of rows) {
+    await prisma.partner.upsert({
+      where: { id: r.id },
+      create: { ...r, feeRate: 0, baselineSuccess: 95, enabled: ready.has(r.id), mode: 'LIVE' },
+      update: {},
+    });
+  }
+}
 import { wireChainEvents } from './services/orders.ts';
 
 let wired = false;
@@ -89,6 +112,7 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
   await ensureAssetRows();
   await ensureTreasuryRows();
   await ensureDefaultPermissions();
+  await ensurePartnerRows();
   if (!wired) {
     wireChainEvents();
     wireKycEvents();

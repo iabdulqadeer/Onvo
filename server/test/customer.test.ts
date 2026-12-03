@@ -163,6 +163,10 @@ describe('quotes and orders', () => {
       return r.body.order.status === 'COMPLETED' && r.body.order;
     });
     expect(done.customerStatus.label).toBe('Paid to bank');
+    // The coins left through the custody wallet, as a transfer tied to the order.
+    const t = await prisma.transfer.findFirstOrThrow({ where: { orderId: o.body.order.id, direction: 'OUT' } });
+    expect(Number(t.amount)).toBe(50);
+    expect(done.txHash).toBeTruthy();
   });
 
   it('enforces the daily buy limit', async () => {

@@ -24,6 +24,8 @@ export interface Order {
   txHash: string | null;
   explorerUrl: string | null;
   depositAddress: string | null;
+  /** The partner's hosted checkout, while the order waits for the customer there. */
+  checkoutUrl?: string | null;
   failureReason: string | null;
   country: string;
   statusChangedAt: string;

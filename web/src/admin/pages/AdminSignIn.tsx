@@ -6,6 +6,7 @@ import { Icon } from '../../components/Icon';
 import { ErrorNote } from '../../components/states';
 import { OtpInput } from '../../components/ui';
 import { useStaff } from '../staffAuth';
+import { BRAND } from '../../brand';
 
 interface Pending {
   mfaToken: string;
@@ -38,7 +39,7 @@ export function AdminLoginPage() {
     <div className="auth-screen">
       <main className="auth-card">
         <p className="auth-card__brand">
-          [BRAND] <span className="auth-card__badge">Admin</span>
+          {BRAND} <span className="auth-card__badge">Admin</span>
         </p>
         <h1 className="auth-card__title" style={{ marginTop: 28 }}>
           Staff sign in

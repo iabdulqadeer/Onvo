@@ -11,6 +11,7 @@ import 'screens/app/wallet_screens.dart';
 import 'screens/auth/sign_in_screens.dart';
 import 'screens/auth/sign_up_screens.dart';
 import 'theme/app_theme.dart';
+import 'brand.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -98,7 +99,7 @@ class _OnvoAppState extends State<OnvoApp> {
     return SessionScope(
       session: widget.session,
       child: MaterialApp(
-        title: '[BRAND]',
+        title: brandName,
         navigatorKey: _nav,
         debugShowCheckedModeBanner: false,
         theme: buildAppTheme(),

@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { request } from '../../api/client';
 import { useAction } from '../../api/hooks';
 import { ErrorNote } from '../../components/states';
+import { BRAND } from '../../brand';
 
 export function AcceptInvitePage() {
   const [params] = useSearchParams();
@@ -15,7 +16,7 @@ export function AcceptInvitePage() {
     <div className="auth-screen">
       <main className="auth-card">
         <p className="auth-card__brand">
-          [BRAND] <span className="auth-card__badge">Admin</span>
+          {BRAND} <span className="auth-card__badge">Admin</span>
         </p>
         <h1 className="auth-card__title" style={{ marginTop: 28 }}>
           {done ? 'You are in' : 'Join the team'}

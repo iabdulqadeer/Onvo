@@ -9,6 +9,11 @@ import { audit } from '../../services/audit.ts';
 import { matchFeeRule, platformFee } from '../../services/fees.ts';
 import { successRates } from '../../services/quotes.ts';
 import { getSetting, setSetting } from '../../services/settings.ts';
+import { livePartnerIds, productionProblems } from '../../adapters/index.ts';
+import { config } from '../../config.ts';
+import { partnerAssetCodes } from '../../integrations/partners/assets.ts';
+import { ASSET_CODES } from '../../lib/assets.ts';
+import { snapshot } from '../../services/pricing.ts';
 
 const pct = (v: { toString(): string }) => `${Number(v.toString()).toFixed(2)}%`;
 
@@ -41,6 +46,8 @@ export async function adminConfigRoutes(app: FastifyInstance) {
       prisma.countryOverride.findMany({ orderBy: { createdAt: 'asc' } }),
       getSetting('routing'),
     ]);
+    const codes: Record<string, Record<string, string>> = {};
+    for (const p of partners) codes[p.id] = await partnerAssetCodes(p.id);
     return {
       partners: partners.map((p) => ({
         id: p.id,
@@ -55,11 +62,51 @@ export async function adminConfigRoutes(app: FastifyInstance) {
         mode: p.mode,
         successRate: rates[p.id] ?? p.baselineSuccess,
         lastWebhookAt: p.lastWebhookAt?.toISOString() ?? null,
+        /** simulator | live | unavailable (no integration or no keys) */
+        integration: config.PARTNER_PROVIDER === 'simulator' ? 'simulator' : livePartnerIds().includes(p.id) ? 'live' : 'unavailable',
+        webhookUrl: `${config.PUBLIC_API_URL.replace(/\/$/, '')}/webhooks/partners/${p.id}`,
+        assetCodes: codes[p.id] ?? {},
       })),
       overrides: overrides.map((o) => ({ ...o, countryName: countryName(o.country), createdAt: o.createdAt.toISOString() })),
       routing,
     };
   });
+
+  /** How a partner names each of our assets (MoonPay's codes come from its dashboard). Empty = not offered. */
+  app.put<{ Params: { id: string } }>('/partners/:id/asset-codes', edit, async (req) => {
+    const p = await prisma.partner.findUnique({ where: { id: req.params.id } });
+    if (!p) throw notFound('Partner');
+    const { codes } = parse(z.object({ codes: z.record(z.string(), z.string().trim().max(60)) }), req.body);
+    const unknown = Object.keys(codes).filter((k) => !ASSET_CODES.includes(k));
+    if (unknown.length) throw badRequest(`Unknown assets: ${unknown.join(', ')}`);
+    const all = await getSetting('partnerAssets');
+    const before = await partnerAssetCodes(p.id);
+    await setSetting('partnerAssets', { ...all, [p.id]: codes });
+    const changed = Object.keys(codes).filter((k) => (before[k] ?? '') !== codes[k]);
+    await audit(staffActor(req), {
+      category: 'config',
+      action: 'partner.asset_codes',
+      target: p.name,
+      change: changed.length ? changed.map((k) => `${k}: ${before[k] || '—'} → ${codes[k] || '—'}`).join('; ') : 'No change',
+    });
+    return { assetCodes: await partnerAssetCodes(p.id) };
+  });
+
+  /** What still keeps this deployment from serving real customers. */
+  app.get('/system/readiness', view, async () => ({
+    production: config.isProd,
+    providers: {
+      partners: config.PARTNER_PROVIDER,
+      chain: config.CHAIN_PROVIDER,
+      kyc: config.KYC_PROVIDER,
+      email: config.EMAIL_PROVIDER,
+      screening: config.SCREENING_PROVIDER,
+      custody: config.vaultodyConfigured ? 'vaultody' : 'simulator',
+    },
+    livePartners: livePartnerIds(),
+    prices: snapshot(),
+    problems: productionProblems(),
+  }));
 
   app.post('/partners', edit, async (req) => {
     const body = parse(

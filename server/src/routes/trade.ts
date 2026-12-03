@@ -6,7 +6,7 @@ import { ASSET_CODES, FIAT } from '../lib/assets.ts';
 import { notFound } from '../lib/errors.ts';
 import { parse, z } from '../lib/validate.ts';
 import { orderCustomerStatus } from '../services/activity.ts';
-import { cancelOrder, createOrder, getOrder, markDepositSent } from '../services/orders.ts';
+import { cancelOrder, createOrder, getOrder, markDepositSent, partnerReturn, resumeCheckout } from '../services/orders.ts';
 import { buildQuote } from '../services/quotes.ts';
 import { serializeOrder } from '../services/serialize.ts';
 
@@ -45,7 +45,7 @@ export async function tradeRoutes(app: FastifyInstance) {
       }),
       req.body,
     );
-    return { order: withCustomerStatus(await createOrder(req.user!.id, await profileOf(req), body)) };
+    return { order: withCustomerStatus(await createOrder(req.user!.id, await profileOf(req), { ...body, userIp: req.ip })) };
   });
 
   app.get('/orders', { preHandler: requireUser({ verified: false }) }, async (req) => {
@@ -63,6 +63,14 @@ export async function tradeRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>('/orders/:id/cancel', { preHandler: requireUser() }, async (req) => ({
     order: withCustomerStatus(await cancelOrder(req.user!.id, req.params.id)),
   }));
+
+  app.post<{ Params: { id: string } }>('/orders/:id/checkout', { preHandler: requireUser() }, async (req) => resumeCheckout(req.user!.id, req.params.id, req.ip));
+
+  /** Back from the partner's checkout: the query is what the partner appended to the return URL. */
+  app.post<{ Params: { id: string } }>('/orders/:id/partner-return', { preHandler: requireUser({ verified: false }) }, async (req) => {
+    const query = parse(z.record(z.string(), z.string().max(300)).default({}), req.body ?? {});
+    return { order: withCustomerStatus(await partnerReturn(req.user!.id, req.params.id, query)) };
+  });
 
   app.post<{ Params: { id: string } }>('/orders/:id/deposit-sent', { preHandler: requireUser() }, async (req) => ({
     order: withCustomerStatus(await markDepositSent(req.user!.id, req.params.id)),

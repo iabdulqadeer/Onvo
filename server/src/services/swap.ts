@@ -15,7 +15,7 @@ import { hub } from '../realtime/hub.ts';
 import { audit } from './audit.ts';
 import { requireAssetFeature, requireFeature } from './custody.ts';
 import { credit, debit, pushBalances, type Holder } from './ledger.ts';
-import { priceSource, usdPrice } from './pricing.ts';
+import { assertFreshPrices, priceSource, usdPrice } from './pricing.ts';
 import { assertActive } from './profiles.ts';
 import { getSetting } from './settings.ts';
 import { requireVerified } from './wallets.ts';
@@ -75,6 +75,7 @@ async function checks(user: User, profile: Profile, fromAsset: string, toAsset: 
 
 export async function quoteSwap(user: User, profile: Profile, input: { fromAsset: string; toAsset: string; amount: number }) {
   await checks(user, profile, input.fromAsset, input.toAsset);
+  assertFreshPrices();
   const from = assetInfo(input.fromAsset);
   const to = assetInfo(input.toAsset);
   const s = await getSetting('swap');

@@ -9,8 +9,19 @@ import { badRequest } from '../lib/errors.ts';
 import { ago, hours } from '../lib/time.ts';
 import { isBlockedCountry } from './compliance.ts';
 import { matchFeeRule, platformFee } from './fees.ts';
-import { fxRate, price } from './pricing.ts';
+import { assertFreshPrices, fxRate, price } from './pricing.ts';
 import { getSetting } from './settings.ts';
+import { config } from '../config.ts';
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`no answer in ${ms} ms`)), ms);
+    p.then(
+      (v) => (clearTimeout(t), resolve(v)),
+      (e) => (clearTimeout(t), reject(e)),
+    );
+  });
+}
 
 export interface QuoteInput {
   side: Side;
@@ -86,6 +97,7 @@ export async function buildQuote(input: QuoteInput) {
   if (input.side === 'BUY' && !(input.fiatAmount && input.fiatAmount > 0)) throw badRequest('Enter an amount to pay.');
   if (input.side === 'SELL' && !(input.cryptoAmount && input.cryptoAmount > 0)) throw badRequest('Enter an amount to sell.');
 
+  assertFreshPrices();
   const rate = fxRate(input.fiatCurrency);
   const px = price(a.coin, input.fiatCurrency);
   const fiatAmount = input.side === 'BUY' ? input.fiatAmount! : input.cryptoAmount! * px;
@@ -106,22 +118,43 @@ export async function buildQuote(input: QuoteInput) {
   const method = input.method ?? (input.side === 'BUY' ? 'Card' : 'Bank transfer');
   const rule = matchFeeRule(rules, { country: input.country, method, coin: a.coin, side: input.side });
 
+  // Ask every partner at once; a slow or failing partner is left out, not waited for.
+  const eligible = partners.filter((p) => (rates[p.id] ?? p.baselineSuccess) >= routing.minSuccess);
+  const answers = await Promise.all(
+    eligible.map(async (p) => {
+      const adapter = partnerAdapter(p);
+      try {
+        const q = await withTimeout(
+          adapter.quote({
+            side: input.side,
+            fiatCurrency: input.fiatCurrency,
+            fiatAmount: input.fiatAmount,
+            cryptoAmount: input.cryptoAmount,
+            asset: input.asset,
+            country: input.country,
+            price: px,
+            method: input.method,
+            destination: input.destination,
+          }),
+          config.PARTNER_QUOTE_TIMEOUT_MS + 500,
+        );
+        return { p, adapter, q };
+      } catch (err) {
+        console.warn(`[quotes] ${p.name}: ${(err as Error).message}`);
+        return { p, adapter, q: null };
+      }
+    }),
+  );
+
   const offers: Offer[] = [];
-  for (const p of partners) {
+  for (const { p, adapter, q } of answers) {
+    if (!q) continue;
     const successRate = rates[p.id] ?? p.baselineSuccess;
-    if (successRate < routing.minSuccess) continue;
-    const q = await partnerAdapter(p).quote({
-      side: input.side,
-      fiatCurrency: input.fiatCurrency,
-      fiatAmount: input.fiatAmount,
-      cryptoAmount: input.cryptoAmount,
-      asset: input.asset,
-      country: input.country,
-      price: px,
-    });
-    const pf = platformFee(rule, fiatAmount, rate);
+    // A live partner's price already carries our markup, set in its dashboard; nothing is added on top.
+    const pf = adapter.live ? 0 : platformFee(rule, fiatAmount, rate);
     const receive = input.side === 'BUY' ? q.grossOut - pf / px : q.grossOut - pf;
     if (receive <= 0) continue;
+    const methods = q.methods.length ? q.methods.filter((m) => p.methods.includes(m) || !p.methods.length) : p.methods;
     offers.push({
       partnerId: p.id,
       name: p.name,
@@ -130,7 +163,7 @@ export async function buildQuote(input: QuoteInput) {
       partnerFee: Number(q.partnerFee.toFixed(2)),
       platformFee: Number(pf.toFixed(2)),
       fees: Number((q.partnerFee + pf).toFixed(2)),
-      methods: q.methods,
+      methods: methods.length ? methods : p.methods,
       successRate,
       verifiedBefore: verified.has(p.id),
       best: false,

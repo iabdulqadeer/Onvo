@@ -60,9 +60,8 @@ async function wipe() {
 }
 
 async function main() {
-  if (process.env.NODE_ENV === 'production' && process.env.SEED_ALLOW_PRODUCTION !== 'true') {
-    throw new Error('Refusing to seed (and wipe) a production database. Set SEED_ALLOW_PRODUCTION=true if you really mean it.');
-  }
+  // Demo data never goes near real customers: production uses `npm run admin:create` instead.
+  if (process.env.NODE_ENV === 'production') throw new Error('Refusing to seed (and wipe) a production database. Use npm run admin:create to add the first admin.');
   await wipe();
   const staffHash = await bcrypt.hash(SEED.staffPassword, 10);
   const customerHash = await bcrypt.hash(SEED.customerPassword, 10);

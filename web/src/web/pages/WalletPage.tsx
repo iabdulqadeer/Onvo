@@ -219,7 +219,12 @@ export function WalletPage() {
 }
 
 function AccountCard({ me, onTwoFactor }: { me: Me; onTwoFactor: () => void }) {
-  const kyc = useAction(() => request('/v1/me/kyc', { as: 'user', method: 'POST' }));
+  const kyc = useAction(async () => {
+    const r = await request<{ url?: string }>('/v1/me/kyc', { as: 'user', method: 'POST' });
+    // Hosted identity check (Sumsub): continue on the provider's page; it sends the customer back here.
+    if (r.url) window.location.assign(r.url);
+    return r;
+  });
   const tone = me.kycStatus === 'REJECTED' ? 'danger' : me.kycStatus === 'PENDING' ? 'warn' : me.kycStatus === 'NOT_STARTED' ? 'neutral' : 'success';
   return (
     <Card title="Account" labelledBy="acct">
@@ -232,7 +237,14 @@ function AccountCard({ me, onTwoFactor }: { me: Me; onTwoFactor: () => void }) {
           {me.kycStatus === 'LEVEL1' ? 'Raise your limits (Level 2)' : 'Verify identity'}
         </button>
       )}
-      {me.kycStatus === 'PENDING' && <p className="cell-sub">This usually takes a minute. We'll update this page when it's done.</p>}
+      {me.kycStatus === 'PENDING' && (
+        <>
+          <p className="cell-sub">We'll update this page as soon as the check is done. Not finished yet?</p>
+          <button type="button" className="btn btn--secondary btn--sm" style={{ marginTop: 4 }} disabled={kyc.busy} onClick={() => void kyc.run()}>
+            Continue verification
+          </button>
+        </>
+      )}
       <ErrorNote error={kyc.error} style={{ marginTop: 8 }} />
       <div className="kv-row" style={{ marginTop: 8 }}>
         <span>Two-factor (2FA)</span>

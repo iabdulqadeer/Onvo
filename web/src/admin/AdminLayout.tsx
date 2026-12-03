@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { LiveBadge } from '../components/states';
 import { useStaff } from './staffAuth';
+import { BRAND } from '../brand';
 
 export const ADMIN_NAV = [
   { to: '/admin', label: 'Dashboard', end: true },
@@ -48,7 +49,7 @@ export function AdminLayout() {
     <div className="admin">
       <header className="admin-top">
         <p className="admin-side__brand">
-          [BRAND] <span>{current?.label ?? 'Admin'}</span>
+          {BRAND} <span>{current?.label ?? 'Admin'}</span>
         </p>
         <LiveBadge as="staff" />
         <button ref={menuBtn} type="button" className="admin-top__menu" aria-expanded={open} aria-controls="admin-nav" onClick={() => setOpen(true)}>
@@ -61,7 +62,7 @@ export function AdminLayout() {
       <button type="button" className={`admin-scrim${open ? ' admin-scrim--open' : ''}`} aria-label="Close menu" tabIndex={-1} onClick={() => setOpen(false)} />
       <aside id="admin-nav" className={`admin-side${open ? ' admin-side--open' : ''}`}>
         <p className="admin-side__brand">
-          [BRAND] <span>Admin</span>
+          {BRAND} <span>Admin</span>
         </p>
         <nav aria-label="Admin" className="admin-side__nav">
           {ADMIN_NAV.map((n, i) => (

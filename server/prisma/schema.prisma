@@ -502,6 +502,10 @@ model Order {
   platformFee        Decimal     @db.Decimal(30, 8)
   txHash             String?
   depositAddress     String?
+  /// Hosted checkout where the customer pays or sells (opened from the app).
+  checkoutUrl        String?
+  /// Per-order token some partners need to read the order back (Ramp's view token).
+  partnerSecret      String?
   country            String
   failureReason      String?
   statusChangedAt    DateTime    @default(now())

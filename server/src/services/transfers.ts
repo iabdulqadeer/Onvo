@@ -13,7 +13,7 @@
  * and the deposit never both credit.
  */
 import { screening } from '../adapters/index.ts';
-import { prisma, type Profile, type Transfer, type User } from '../db.ts';
+import { prisma, type Prisma, type Profile, type Transfer, type User } from '../db.ts';
 import { FINAL_STAGES, type CustodyEvent, type RequestStage } from '../integrations/custody.ts';
 import { assetInfo, shortAddress, type AssetInfo, type Network } from '../lib/assets.ts';
 import { ApiError, badRequest, conflict, forbidden, notFound } from '../lib/errors.ts';
@@ -258,16 +258,47 @@ export async function dispatch(transferId: string) {
   }
 }
 
+/**
+ * A sell paid from the in-app wallet: send the order's coins to the partner's
+ * deposit address through the custody provider. The balance was already
+ * debited when the order was placed; the transfer only moves the coins.
+ */
+export async function sendOrderCoins(order: { id: string; userId: string; profileId: string; asset: string; cryptoAmount: Prisma.Decimal | number }, to: string) {
+  const existing = await prisma.transfer.findFirst({ where: { orderId: order.id, direction: 'OUT' } });
+  if (existing) return existing;
+  const a = assetInfo(order.asset);
+  const t = await prisma.transfer.create({
+    data: {
+      userId: order.userId,
+      profileId: order.profileId,
+      orderId: order.id,
+      direction: 'OUT',
+      asset: a.code,
+      amount: order.cryptoAmount,
+      usdValue: Number(order.cryptoAmount) * usdPrice(a.coin),
+      address: to,
+      status: 'PROCESSING',
+    },
+  });
+  await dispatch(t.id);
+  return t;
+}
+
 /** Give the coins back and mark the withdrawal failed. */
 async function failTransfer(id: string, reason: string, status: 'FAILED' | 'REJECTED' = 'FAILED') {
   const done = await prisma.$transaction(async (tx) => {
     const t = await tx.transfer.findUniqueOrThrow({ where: { id } });
     const res = await tx.transfer.updateMany({ where: { id, status: { in: ['PROCESSING', 'SENT', 'PENDING_APPROVAL', 'HELD'] } }, data: { status, failedReason: reason } });
     if (res.count !== 1) return null;
-    await credit(tx, holder(t), t.asset, t.amount.add(t.networkFee), 'withdrawal_reversal', t.id);
+    // A sell's coins are returned by the order's own reversal, not here.
+    if (!t.orderId) await credit(tx, holder(t), t.asset, t.amount.add(t.networkFee), 'withdrawal_reversal', t.id);
     return t;
   });
   if (!done) return;
+  if (done.orderId) {
+    const { failOrderDelivery } = await import('./orders.ts');
+    await failOrderDelivery(done.orderId, reason);
+  }
   const a = assetInfo(done.asset);
   await audit(SYSTEM, { category: 'wallet', action: 'withdrawal.fail', target: shortAddress(done.address), change: `${fmt(done.amount, a.decimals)} ${a.coin} returned: ${reason}` });
   await publishTransfer(done);
@@ -286,6 +317,11 @@ export async function applyRequestStage(requestId: string, stage: RequestStage, 
   }
   const status = stage === 'mined' ? 'COMPLETED' : stage === 'broadcast' ? 'SENT' : 'PROCESSING';
   await prisma.transfer.update({ where: { id: t.id }, data: { status, providerStatus: stage, txHash: txHash ?? t.txHash } });
+  const hash = txHash ?? t.txHash;
+  if (t.orderId && hash && (stage === 'broadcast' || stage === 'mined')) {
+    const { orderCoinsSent } = await import('./orders.ts');
+    await orderCoinsSent(t.orderId, hash);
+  }
   if (stage === 'mined') {
     const s = await getSetting('custody');
     if (s.withdrawalSource === 'hot_wallet') await prisma.treasuryAsset.updateMany({ where: { asset: t.asset }, data: { hot: { decrement: t.amount } } });

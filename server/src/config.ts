@@ -46,6 +46,45 @@ const schema = z.object({
   VAULTODY_SIGNING_KEY: z.string().default(''),
   VAULTODY_SIGNING_KEY_FILE: z.string().default(''),
 
+  /** Public URL of the customer web app: KYC and checkout pages return here. */
+  PUBLIC_WEB_URL: z.string().default('http://localhost:5173'),
+
+  /** Email (EMAIL_PROVIDER=smtp). Any SMTP service: Postmark, SES, Mailgun, Brevo, your own server. */
+  SMTP_HOST: z.string().default(''),
+  SMTP_PORT: z.coerce.number().default(587),
+  SMTP_USER: z.string().default(''),
+  SMTP_PASSWORD: z.string().default(''),
+  /** Sender, e.g. "Onvo <no-reply@onvo.app>". The domain needs SPF and DKIM set up. */
+  EMAIL_FROM: z.string().default(''),
+
+  /** Sumsub identity checks (KYC_PROVIDER=sumsub). Dashboard → Dev space → App tokens. */
+  SUMSUB_APP_TOKEN: z.string().default(''),
+  SUMSUB_SECRET_KEY: z.string().default(''),
+  /** Secret key of the webhook in Dev space → Webhooks (digest check). */
+  SUMSUB_WEBHOOK_SECRET: z.string().default(''),
+  SUMSUB_LEVEL_NAME: z.string().default('id-and-liveness'),
+  SUMSUB_BASE_URL: z.string().default('https://api.sumsub.com'),
+
+  /** Payment partners (PARTNER_PROVIDER=live). A partner with no keys is left out of quotes. */
+  /** production | staging */
+  TRANSAK_ENV: z.enum(['production', 'staging']).default('staging'),
+  TRANSAK_API_KEY: z.string().default(''),
+  TRANSAK_API_SECRET: z.string().default(''),
+  /** production | sandbox */
+  MOONPAY_ENV: z.enum(['production', 'sandbox']).default('sandbox'),
+  MOONPAY_PUBLISHABLE_KEY: z.string().default(''),
+  MOONPAY_SECRET_KEY: z.string().default(''),
+  MOONPAY_WEBHOOK_KEY: z.string().default(''),
+  /** production | demo (demo uses Ramp's test webhook key and app). */
+  RAMP_ENV: z.enum(['production', 'demo']).default('demo'),
+  RAMP_HOST_API_KEY: z.string().default(''),
+  /** Shown in Ramp's checkout. */
+  RAMP_LOGO_URL: z.string().default(''),
+  /** Reference fiat rates per USD, refreshed hourly. Any feed in the open.er-api.com format; empty = none. */
+  FX_RATES_URL: z.string().default('https://open.er-api.com/v6/latest/USD'),
+  /** Seconds to wait for each partner's quote before leaving it out. */
+  PARTNER_QUOTE_TIMEOUT_MS: z.coerce.number().default(6000),
+
   /** Simulator timings in milliseconds. */
   SIM_PAYMENT_DELAY_MS: z.coerce.number().default(4000),
   SIM_CHAIN_DELAY_MS: z.coerce.number().default(5000),

@@ -7,6 +7,7 @@ import '../../api/client.dart';
 import '../../api/format.dart';
 import '../../api/live.dart';
 import '../../api/models.dart';
+import '../../api/open_url.dart';
 import '../../api/session.dart';
 import '../../routes.dart';
 import '../../theme/app_colors.dart';
@@ -716,7 +717,11 @@ class _QuotesScreenState extends State<QuotesScreen> with LiveQuote, Busy {
           if (!d.isBuy) 'payoutAccountId': d.payoutAccountId,
         }));
     if (r != null) {
-      nav.pushNamedAndRemoveUntil(Routes.order, ModalRoute.withName(d.isBuy ? Routes.buy : Routes.sell), arguments: Order((r['order'] as Map).cast()).id);
+      final order = (r['order'] as Map).cast<String, dynamic>();
+      // Live partners: payment (or the sale) is completed in the partner's own checkout.
+      final checkout = order['checkoutUrl'] as String?;
+      if (checkout != null && checkout.isNotEmpty) unawaited(openExternal(checkout));
+      nav.pushNamedAndRemoveUntil(Routes.order, ModalRoute.withName(d.isBuy ? Routes.buy : Routes.sell), arguments: Order(order).id);
     } else {
       requote(now: true);
     }
@@ -904,6 +909,14 @@ class _OrderView extends StatefulWidget {
 }
 
 class _OrderViewState extends State<_OrderView> with Busy {
+  /// Live partners: a fresh link to the partner's checkout (some links work only once).
+  Future<void> _continueAtPartner() async {
+    final api = Session.read(context).api;
+    final r = await run(() => api.post('/v1/orders/${widget.order.id}/checkout'));
+    final url = r?['url'] as String?;
+    if (url != null) await openExternal(url);
+  }
+
   Future<void> _act(String action) async {
     final api = Session.read(context).api;
     await run(() => api.post('/v1/orders/${widget.order.id}/$action'));
@@ -995,6 +1008,12 @@ class _OrderViewState extends State<_OrderView> with Busy {
                 ].take(failed ? reached + 2 : steps.length).toList(),
               ),
             ),
+            if (o.checkoutUrl != null && o.checkoutUrl!.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              NoteText(icon: AppIcons.info, text: 'Finish this order on ${o.partnerName}\'s secure page. This screen updates by itself when ${o.partnerName} confirms.'),
+              const SizedBox(height: 10),
+              AppButton(label: 'Continue to ${o.partnerName}', onPressed: busy ? null : _continueAtPartner),
+            ],
             if (o.status == 'NEEDS_REVIEW') ...[
               const SizedBox(height: 14),
               const NoteText(icon: AppIcons.info, text: 'Our team is checking this order. Most checks finish within an hour. You do not need to do anything.'),

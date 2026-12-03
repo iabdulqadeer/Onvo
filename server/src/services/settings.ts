@@ -48,13 +48,23 @@ export interface Settings {
   features: FeatureSettings;
   swap: SwapSettings;
   routing: RoutingSettings;
+  screening: ScreeningSettings;
+  /** Per partner: our asset code → the partner's code for it. Overrides the built-in defaults. */
+  partnerAssets: Record<string, Record<string, string>>;
   /** Withdrawals above this USD value wait for a staff approval. */
   manualApprovalUsd: number;
   /** Seconds a quote is valid. */
   quoteTtlSeconds: number;
 }
 
+/** Addresses the platform refuses to pay out to or deliver to, maintained by compliance staff. */
+export interface ScreeningSettings {
+  blockedAddresses: { address: string; reason: string }[];
+}
+
 export const DEFAULT_SETTINGS: Settings = {
+  screening: { blockedAddresses: [] },
+  partnerAssets: {},
   routing: { rankBy: 'receive', minSuccess: 85, maxMarginGap: 0.5, stickyPartner: true },
   manualApprovalUsd: 5000,
   quoteTtlSeconds: 60,

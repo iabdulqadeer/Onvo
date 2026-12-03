@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { partnerAdapter } from '../adapters/index.ts';
+import { kyc, partnerAdapter } from '../adapters/index.ts';
 import { prisma } from '../db.ts';
 import { notFound, unauthorized } from '../lib/errors.ts';
 import { handlePartnerEvent } from '../services/orders.ts';
@@ -17,12 +17,34 @@ export async function webhookRoutes(app: FastifyInstance) {
     }
   });
 
-  app.post<{ Params: { partner: string }; Body: { raw: string; json: unknown } }>('/partners/:partner', async (req) => {
+  app.post<{ Params: { partner: string }; Querystring: Record<string, string | undefined>; Body: { raw: string; json: unknown } }>('/partners/:partner', async (req, reply) => {
     const p = await prisma.partner.findUnique({ where: { id: req.params.partner } });
     if (!p) throw notFound('Partner');
     const adapter = partnerAdapter(p);
+    if (adapter.receiveWebhook) {
+      // Live partners: signature first, then the partner's API is asked for the order.
+      let events;
+      try {
+        events = await adapter.receiveWebhook({ headers: req.headers, rawBody: req.body.raw, query: req.query });
+      } catch (err) {
+        req.log.error({ err, partner: p.id }, 'partner webhook: could not read the order back');
+        return reply.status(500).send({ error: { code: 'internal', message: 'Could not confirm the order with the partner.' } });
+      }
+      if (!events) throw unauthorized('Invalid webhook signature.', 'bad_signature');
+      for (const e of events) await handlePartnerEvent(p.id, e);
+      if (!events.length) await prisma.partner.update({ where: { id: p.id }, data: { lastWebhookAt: new Date() } });
+      return { ok: true };
+    }
     if (!adapter.verifyWebhook(req.headers, req.body.raw)) throw unauthorized('Invalid webhook signature.', 'bad_signature');
     return handlePartnerEvent(p.id, adapter.parseWebhook(req.body.json));
+  });
+
+  /** Identity checks: Sumsub's applicantReviewed (digest-signed). */
+  app.post<{ Body: { raw: string; json: unknown } }>('/kyc/sumsub', async (req) => {
+    if (!kyc.handleWebhook || kyc.vendor !== 'Sumsub') throw notFound('KYC provider');
+    const r = await kyc.handleWebhook(req.headers, req.body.raw);
+    if (!r.ok) throw unauthorized('Invalid webhook signature.', 'bad_signature');
+    return { ok: true };
   });
 
   /**

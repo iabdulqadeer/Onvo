@@ -1,6 +1,7 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { profileLabel, useProfiles } from './profiles';
 import { useUser } from './userAuth';
+import { BRAND, LEGAL_NOTICE, PRIVACY_URL, TERMS_URL } from '../brand';
 
 export function SiteHeader() {
   const { me, signOut } = useUser();
@@ -13,7 +14,7 @@ export function SiteHeader() {
     <header className="site-header">
       <div className="container site-header__inner">
         <Link to="/" className="brand">
-          [BRAND]
+          {BRAND}
         </Link>
         <nav aria-label="Main" className="site-nav">
           <Link to="/" aria-current={cur(loc.pathname === '/' && !sell)}>
@@ -70,11 +71,11 @@ export function SiteFooter() {
   return (
     <footer className="site-footer">
       <div className="container site-footer__inner">
-        <span>[BRAND] is operated by [PARENT COMPANY], Zambia. [LICENCE DETAILS]</span>
+        <span>{LEGAL_NOTICE || `© ${new Date().getFullYear()} ${BRAND}`}</span>
         <span className="site-footer__links">
-          <a href="#">Terms</a>
-          <a href="#">Privacy</a>
-          <a href="#">Supported countries</a>
+          {TERMS_URL && <a href={TERMS_URL}>Terms</a>}
+          {PRIVACY_URL && <a href={PRIVACY_URL}>Privacy</a>}
+          <Link to="/help">Help</Link>
         </span>
       </div>
     </footer>

@@ -3,10 +3,10 @@ import { prisma } from '../db.ts';
 import { ASSETS } from '../lib/assets.ts';
 import { fiatFor } from '../lib/countries.ts';
 import { simAddress } from '../adapters/simulator.ts';
-import { chain } from '../adapters/index.ts';
+import { chain, partnerAdapter } from '../adapters/index.ts';
 import { minutes } from '../lib/time.ts';
-import { createOrder, flagStuckOrders, transition } from './orders.ts';
-import { tick } from './pricing.ts';
+import { createOrder, flagStuckOrders, pollLivePartnerOrders, transition } from './orders.ts';
+import { refreshFxRates, tick } from './pricing.ts';
 import { ensurePersonalProfile } from './profiles.ts';
 import { custodyProvider, syncAssets } from './custody.ts';
 import { syncOpenWithdrawals } from './transfers.ts';
@@ -48,10 +48,11 @@ export async function simulatedCustomerOrder() {
 export async function expireUnpaidOrders() {
   const stale = await prisma.order.findMany({
     where: { side: 'BUY', status: 'AWAITING_PAYMENT', statusChangedAt: { lt: new Date(Date.now() - minutes(30)) } },
-    select: { id: true },
+    include: { partner: true },
     take: 50,
   });
-  for (const o of stale) await transition(o.id, 'CANCELLED', 'system', 'Payment window expired after 30 minutes');
+  // Live partners say themselves when a checkout expires (bank transfers can take days); see pollLivePartnerOrders.
+  for (const o of stale) if (!partnerAdapter(o.partner).live) await transition(o.id, 'CANCELLED', 'system', 'Payment window expired after 30 minutes');
 }
 
 /** After a restart, keep watching transactions that were in flight. */
@@ -68,15 +69,18 @@ export function startJobs() {
   if (config.DISABLE_JOBS) return;
   resumeInFlight().catch((err) => console.error('[job]', err));
   every(3000, tick);
+  refreshFxRates().catch(() => undefined);
+  every(3600_000, refreshFxRates);
   every(30_000, flagStuckOrders);
   every(60_000, expireUnpaidOrders);
+  every(60_000, pollLivePartnerOrders);
   // Custody: catch up on withdrawals whose webhook was missed, and refresh live prices.
   every(30_000, syncOpenWithdrawals);
   if (custodyProvider()?.live) {
     syncAssets().catch((err) => console.error('[job] asset sync', err));
     every(60_000, syncAssets);
   }
-  if (config.SIM_BACKGROUND_ORDERS_SECONDS > 0) every(config.SIM_BACKGROUND_ORDERS_SECONDS * 1000, () => simulatedCustomerOrder().catch(() => undefined));
+  if (config.SIM_BACKGROUND_ORDERS_SECONDS > 0 && !config.isProd) every(config.SIM_BACKGROUND_ORDERS_SECONDS * 1000, () => simulatedCustomerOrder().catch(() => undefined));
 }
 
 export function stopJobs() {

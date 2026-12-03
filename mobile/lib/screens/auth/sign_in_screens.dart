@@ -12,6 +12,7 @@ import '../../widgets/buttons.dart';
 import '../../widgets/fields.dart';
 import '../../widgets/surfaces.dart';
 import 'auth_common.dart';
+import '../../brand.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -49,7 +50,7 @@ class _LoginScreenState extends State<LoginScreen> with Busy {
     return AuthScreen(
       back: false,
       content: [
-        Text('[BRAND]', style: AppText.display(21, weight: FontWeight.w700)),
+        Text(brandName, style: AppText.display(21, weight: FontWeight.w700)),
         const AuthHeading(
           title: 'Welcome back',
           size: 32,
@@ -150,7 +151,7 @@ class _TwoFactorScreenState extends State<TwoFactorScreen> with Busy {
           topGap: 20,
           lead: _backup
               ? 'Use one of the backup codes you saved when you turned on 2FA. Each code works once.'
-              : 'Open your authenticator app and enter the 6-digit code for [BRAND].',
+              : 'Open your authenticator app and enter the 6-digit code for $brandName.',
         ),
         const SizedBox(height: 28),
         if (_backup)

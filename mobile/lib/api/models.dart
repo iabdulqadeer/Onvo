@@ -135,6 +135,7 @@ class Order {
   String? get txHash => json['txHash'] as String?;
   String? get explorerUrl => json['explorerUrl'] as String?;
   String? get depositAddress => json['depositAddress'] as String?;
+  String? get checkoutUrl => json['checkoutUrl'] as String?;
   String? get failureReason => json['failureReason'] as String?;
   DateTime get createdAt => _t(json['createdAt']);
   List<OrderEvent> get events => [for (final e in (json['events'] as List? ?? [])) OrderEvent((e as Map).cast())];

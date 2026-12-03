@@ -64,7 +64,10 @@ export function OffersPage() {
         },
       });
       saveDraft({ ...draft, quote: undefined });
-      navigate(`/orders/${order.id}`);
+      // Live partners: the payment (or the sale) is completed in the partner's own checkout,
+      // which sends the customer back to the order page.
+      if (order.checkoutUrl) window.location.assign(order.checkoutUrl);
+      else navigate(`/orders/${order.id}`);
     } catch (e) {
       setError(e);
       setN((x) => x + 1);

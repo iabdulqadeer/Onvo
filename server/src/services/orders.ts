@@ -3,7 +3,7 @@
  * the state machine, writes the event log, moves ledger balances and pushes
  * realtime updates to the customer and to staff.
  */
-import { chain, partnerAdapter, screening, type PartnerEvent } from '../adapters/index.ts';
+import { chain, partnerAdapter, screening, type PartnerEvent, type PartnerStatus } from '../adapters/index.ts';
 import { prisma, type Order, type OrderStatus, type Profile, type Tx } from '../db.ts';
 import { assetInfo, isValidAddress } from '../lib/assets.ts';
 import { ApiError, badRequest, conflict, forbidden, notFound } from '../lib/errors.ts';
@@ -62,7 +62,7 @@ export async function transition(
   to: OrderStatus,
   source: string,
   detail: string,
-  extra: Partial<Pick<Order, 'txHash' | 'failureReason' | 'partnerOrderId' | 'depositAddress'>> = {},
+  extra: Partial<Pick<Order, 'txHash' | 'failureReason' | 'partnerOrderId' | 'depositAddress' | 'checkoutUrl' | 'partnerSecret'>> = {},
 ): Promise<boolean> {
   const done = await prisma.$transaction(async (tx) => {
     const o = await tx.order.findUnique({ where: { id: orderId } });
@@ -127,6 +127,8 @@ export interface CreateOrderInput {
   address?: string;
   payoutAccountId?: string;
   paymentMethod?: string;
+  /** The customer's IP, which some partners need for their checkout session. */
+  userIp?: string;
 }
 
 export async function createOrder(userId: string, profile: Profile, input: CreateOrderInput) {
@@ -189,10 +191,17 @@ export async function createOrder(userId: string, profile: Profile, input: Creat
   }
 
   let payoutLabel: string | undefined;
+  let refundAddress: string | undefined;
+  const live = partnerAdapter(partner).live === true;
   if (quote.side === 'SELL') {
     const acct = input.payoutAccountId ? await prisma.payoutAccount.findFirst({ where: { id: input.payoutAccountId, userId } }) : null;
-    if (!acct) throw badRequest('Choose where to receive the money.', 'payout_required');
-    payoutLabel = `${acct.label} · ${acct.detail}`;
+    // Live partners collect the bank or card details in their own checkout.
+    if (!acct && !live) throw badRequest('Choose where to receive the money.', 'payout_required');
+    payoutLabel = acct ? `${acct.label} · ${acct.detail}` : undefined;
+    if (usesWallet) {
+      const { createWallet } = await import('./wallets.ts');
+      refundAddress = (await createWallet(user, profile, { asset: a.code }, { auto: true })).address;
+    }
   }
 
   const cryptoAmount = quote.side === 'BUY' ? offer.receive : Number(quote.cryptoAmount);
@@ -242,6 +251,13 @@ export async function createOrder(userId: string, profile: Profile, input: Creat
       cryptoAmount,
       walletAddress,
       paymentMethod: order.paymentMethod,
+      customerId: userId,
+      email: user.email,
+      country: quote.country,
+      refundAddress,
+      destinationType: order.destinationType as 'inapp' | 'own' | 'external',
+      returnUrl: `${config.PUBLIC_WEB_URL.replace(/\/$/, '')}/orders/${order.id}?from=partner`,
+      userIp: input.userIp,
     });
     const detail =
       order.side === 'BUY'
@@ -249,15 +265,13 @@ export async function createOrder(userId: string, profile: Profile, input: Creat
         : order.destinationType === 'inapp'
           ? `Sending ${a.coin} from the in-app wallet to ${partner.name}`
           : `Waiting for the user to send ${a.coin} to ${partner.name}`;
-    await transition(order.id, 'AWAITING_PAYMENT', 'api', detail, { partnerOrderId: ref.partnerOrderId, depositAddress: ref.depositAddress ?? null });
-    if (order.side === 'SELL' && order.destinationType === 'inapp' && ref.depositAddress) {
-      const { txHash } = await chain.send({ asset: order.asset, to: ref.depositAddress, amount: cryptoAmount });
-      await prisma.treasuryAsset.updateMany({ where: { asset: order.asset }, data: { hot: { decrement: cryptoAmount } } });
-      await prisma.order.update({ where: { id: order.id }, data: { txHash } });
-      await prisma.orderEvent.create({ data: { orderId: order.id, source: 'system', detail: 'Coins sent from the hot wallet to the partner' } });
-      await partnerAdapter(partner).notifyDeposit?.(ref.partnerOrderId, txHash);
-      await publishOrder(order.id);
-    }
+    await transition(order.id, 'AWAITING_PAYMENT', 'api', detail, {
+      partnerOrderId: ref.partnerOrderId,
+      depositAddress: ref.depositAddress ?? null,
+      checkoutUrl: ref.checkoutUrl ?? null,
+      partnerSecret: ref.partnerSecret ?? null,
+    });
+    if (order.side === 'SELL' && order.destinationType === 'inapp' && ref.depositAddress) await depositAddressKnown(order.id, ref.depositAddress);
     if (order.side === 'SELL' && order.destinationType === 'inapp') await pushBalances({ userId, profileId: profile.id });
   } catch (err) {
     await transition(order.id, 'FAILED', 'system', `Partner refused the order: ${(err as Error).message}`, { failureReason: 'Partner unavailable' });
@@ -322,8 +336,216 @@ export async function handlePartnerEvent(partnerId: string, e: PartnerEvent) {
     case 'refunded':
       await transition(o.id, 'REFUNDED', 'webhook', e.reason);
       break;
+    case 'deposit_address':
+      await depositAddressKnown(o.id, e.address);
+      break;
+    case 'status':
+      if (e.receiverAddress && o.destinationAddress && !sameAddress(e.receiverAddress, o.destinationAddress)) {
+        await raiseAlert({
+          severity: 'HIGH',
+          kind: 'Partner mismatch',
+          title: `${name} reported a different delivery address`,
+          description: `Order ${o.id}: ${name} says it delivers to ${e.receiverAddress}, the order says ${o.destinationAddress}. Nothing was changed.`,
+          subject: o.id,
+          source: name,
+          userId: o.userId,
+        });
+        return { ignored: true };
+      }
+      await applyPartnerSnapshot(o.id, e.snapshot, 'webhook');
+      break;
   }
   return { ok: true };
+}
+
+const sameAddress = (a: string, b: string) => (a.startsWith('0x') ? a.toLowerCase() === b.toLowerCase() : a === b);
+
+/** The steps an order passes through on the way to completion. */
+const PATH: Record<'BUY' | 'SELL', OrderStatus[]> = {
+  BUY: ['PAYMENT_CONFIRMED', 'CRYPTO_SENT', 'COMPLETED'],
+  SELL: ['PAYMENT_CONFIRMED', 'PAYOUT_SENT', 'COMPLETED'],
+};
+
+/**
+ * Apply what a live partner's API says about an order. A webhook can be late,
+ * repeated or out of order, so the order is moved forward step by step to the
+ * reported state and never backwards.
+ */
+export async function applyPartnerSnapshot(orderId: string, s: PartnerStatus, source: 'webhook' | 'poll' | 'admin' | 'api') {
+  const o = await prisma.order.findUnique({ where: { id: orderId }, include: { partner: true } });
+  if (!o) return;
+  const name = o.partner.name;
+  if (s.partnerRef) {
+    if (o.partnerSecret && o.partnerSecret !== s.partnerRef) {
+      // One partner order per order: a second one is not ours to apply.
+      await prisma.orderEvent.create({ data: { orderId, source, detail: `${name} reported another order for this one; ignored` } });
+      return;
+    }
+    if (!o.partnerSecret) await prisma.order.update({ where: { id: orderId }, data: { partnerSecret: s.partnerRef } });
+  }
+  if (s.depositAddress && o.side === 'SELL') await depositAddressKnown(orderId, s.depositAddress);
+
+  const terminal: OrderStatus[] = ['COMPLETED', 'FAILED', 'REFUNDED', 'CANCELLED'];
+  const current = async () => (await prisma.order.findUniqueOrThrow({ where: { id: orderId } })).status;
+  if (terminal.includes(await current()) && !(s.status === 'refunded' && (await current()) === 'FAILED')) return;
+  const raw = s.raw ? ` (${s.raw})` : '';
+
+  if (s.status === 'failed') {
+    const now = await current();
+    const ok = await transition(orderId, 'FAILED', source, `${name}: ${s.reason ?? 'failed'}${raw}`, { failureReason: s.reason ?? 'Failed at the partner' });
+    if (!ok && now !== 'NEEDS_REVIEW') await transition(orderId, 'NEEDS_REVIEW', 'system', `${name} reports a failure after ${STATUS_LABEL[now].toLowerCase()}`);
+    return;
+  }
+  if (s.status === 'refunded') {
+    if ((await current()) === 'AWAITING_PAYMENT') await transition(orderId, 'FAILED', source, `${name}: refunded${raw}`, { failureReason: s.reason ?? 'Refunded' });
+    await transition(orderId, 'REFUNDED', source, s.reason ?? `${name} refunded the order`);
+    return;
+  }
+  if (s.status === 'pending') return;
+
+  const path = PATH[o.side];
+  let target = s.status === 'completed' ? 2 : s.status === 'crypto_sent' && o.side === 'BUY' ? 1 : 0;
+  // Coins for the in-app wallet are confirmed by the custody provider's deposit, not by the partner's word.
+  const { custodyProvider } = await import('./custody.ts');
+  const waitForDeposit = o.side === 'BUY' && o.destinationType === 'inapp' && custodyProvider()?.live === true;
+  if (waitForDeposit && target === 2) target = 1;
+
+  const now = await current();
+  const at = now === 'NEEDS_REVIEW' ? -1 : now === 'AWAITING_PAYMENT' ? -1 : path.indexOf(now);
+  const details: Record<OrderStatus, string> = {
+    PAYMENT_CONFIRMED: o.side === 'BUY' ? `${name} confirmed the payment${raw}` : `${name} received the coins${raw}`,
+    CRYPTO_SENT: `${name} sent the coins${raw}`,
+    PAYOUT_SENT: `${name} sent the payout${o.payoutLabel ? ` to ${o.payoutLabel}` : ''}${raw}`,
+    COMPLETED: o.side === 'SELL' ? `Payout settled${raw}` : `${name} marked the order complete${raw}`,
+  } as Record<OrderStatus, string>;
+  if (now === 'NEEDS_REVIEW') {
+    // Staff flagged it: jump straight to where the partner says it is.
+    const to = path[target]!;
+    await transition(orderId, to, source, details[to], to === 'CRYPTO_SENT' && s.txHash ? { txHash: s.txHash } : {});
+    return;
+  }
+  for (let i = at + 1; i <= target; i++) {
+    const to = path[i]!;
+    const ok = await transition(orderId, to, source, details[to], to === 'CRYPTO_SENT' && s.txHash ? { txHash: s.txHash } : {});
+    if (!ok) break;
+    if (to === 'CRYPTO_SENT' && s.txHash) chain.watch?.(s.txHash);
+  }
+}
+
+/**
+ * A fresh link to the partner's checkout for an order still waiting there
+ * (Transak's links work once and expire after five minutes).
+ */
+export async function resumeCheckout(userId: string, orderId: string, userIp?: string) {
+  const o = await prisma.order.findFirst({ where: { id: orderId, userId }, include: { partner: true, user: true } });
+  if (!o) throw notFound('Order');
+  if (o.status !== 'AWAITING_PAYMENT' || !o.checkoutUrl) throw conflict('This order is not waiting at the partner.');
+  const adapter = partnerAdapter(o.partner);
+  if (!adapter.live) return { url: o.checkoutUrl };
+  if (o.partnerSecret) throw conflict(`This order was already started at ${o.partner.name}. Check your email from ${o.partner.name} to finish it.`, 'checkout_started');
+  let refundAddress: string | undefined;
+  if (o.side === 'SELL' && o.destinationType === 'inapp') {
+    refundAddress = (await prisma.wallet.findFirst({ where: { profileId: o.profileId, asset: o.asset }, select: { address: true } }))?.address;
+  }
+  const ref = await adapter.createOrder({
+    orderId: o.id,
+    side: o.side,
+    asset: o.asset,
+    fiatCurrency: o.fiatCurrency,
+    fiatAmount: Number(o.fiatAmount),
+    cryptoAmount: Number(o.cryptoAmount),
+    walletAddress: o.destinationAddress ?? undefined,
+    paymentMethod: o.paymentMethod,
+    customerId: userId,
+    email: o.user.email,
+    country: o.country,
+    refundAddress,
+    destinationType: o.destinationType as 'inapp' | 'own' | 'external',
+    returnUrl: `${config.PUBLIC_WEB_URL.replace(/\/$/, '')}/orders/${o.id}?from=partner`,
+    userIp,
+  });
+  if (ref.partnerOrderId !== o.partnerOrderId) throw new ApiError(502, 'partner_error', 'The partner answered with another order. Contact support.');
+  await prisma.order.update({ where: { id: o.id }, data: { checkoutUrl: ref.checkoutUrl ?? o.checkoutUrl } });
+  return { url: ref.checkoutUrl ?? o.checkoutUrl };
+}
+
+/** The customer came back from the partner's checkout: ask the partner where the order stands. */
+export async function partnerReturn(userId: string, orderId: string, query: Record<string, string | undefined>) {
+  const o = await prisma.order.findFirst({ where: { id: orderId, userId }, include: { partner: true } });
+  if (!o) throw notFound('Order');
+  const adapter = partnerAdapter(o.partner);
+  if (o.partnerOrderId && adapter.confirmReturn && !['COMPLETED', 'FAILED', 'REFUNDED', 'CANCELLED'].includes(o.status)) {
+    try {
+      const s = await adapter.confirmReturn({ id: o.id, partnerOrderId: o.partnerOrderId, partnerRef: o.partnerSecret, cryptoAmount: Number(o.cryptoAmount) }, query);
+      if (s) await applyPartnerSnapshot(o.id, s, 'api');
+    } catch (err) {
+      console.error('[orders] partner return', orderId, (err as Error).message);
+    }
+  }
+  return getOrder(orderId);
+}
+
+/** The partner gave the deposit address for a sell after the order was made (hosted sell flows). */
+async function depositAddressKnown(orderId: string, address: string) {
+  const o = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+  if (o.side !== 'SELL' || o.status !== 'AWAITING_PAYMENT') return;
+  if (!o.depositAddress) {
+    const a = assetInfo(o.asset);
+    if (!isValidAddress(a.network, address)) {
+      await prisma.orderEvent.create({ data: { orderId, source: 'webhook', detail: `Partner gave an address that is not a valid ${a.network} address` } });
+      await transition(orderId, 'NEEDS_REVIEW', 'system', 'Invalid deposit address from the partner');
+      return;
+    }
+    const risk = await screening.screenAddress(a.network, address);
+    if (risk.risk === 'HIGH') {
+      await raiseAlert({
+        severity: 'HIGH',
+        kind: 'Wallet screening',
+        title: 'Partner deposit address failed screening',
+        description: `Order ${orderId}: ${risk.reason ?? 'high risk'}. No coins were sent.`,
+        subject: orderId,
+        source: screening.vendor,
+        userId: o.userId,
+      });
+      await transition(orderId, 'NEEDS_REVIEW', 'system', 'Deposit address failed screening');
+      return;
+    }
+    await prisma.order.update({ where: { id: orderId }, data: { depositAddress: address } });
+    await prisma.orderEvent.create({ data: { orderId, source: 'webhook', detail: 'Partner gave the deposit address' } });
+  } else if (o.depositAddress !== address) {
+    await transition(orderId, 'NEEDS_REVIEW', 'system', 'Partner changed the deposit address');
+    return;
+  }
+  if (o.destinationType === 'inapp') {
+    const { sendOrderCoins } = await import('./transfers.ts');
+    await sendOrderCoins(o, address);
+  }
+  await publishOrder(orderId);
+}
+
+/** An in-app sell's coins could not be sent to the partner: the order fails and the coins go back. */
+export async function failOrderDelivery(orderId: string, reason: string) {
+  const o = await prisma.order.findUnique({ where: { id: orderId } });
+  if (!o || o.status === 'FAILED' || o.status === 'COMPLETED') return;
+  const ok = await transition(orderId, 'FAILED', 'system', `Coins could not be sent to the partner: ${reason}`, { failureReason: 'Wallet transfer failed' });
+  if (!ok) await transition(orderId, 'NEEDS_REVIEW', 'system', `Wallet transfer to the partner failed: ${reason}`);
+}
+
+/** An in-app sell's coins left the wallet: record the hash and tell the partner (once). */
+export async function orderCoinsSent(orderId: string, txHash: string) {
+  const o = await prisma.order.findUnique({ where: { id: orderId }, include: { partner: true } });
+  if (!o || o.txHash) return;
+  const res = await prisma.order.updateMany({ where: { id: orderId, txHash: null }, data: { txHash } });
+  if (res.count !== 1) return;
+  await prisma.orderEvent.create({ data: { orderId, source: 'system', detail: `Coins sent from the wallet to ${o.partner.name}` } });
+  if (o.partnerOrderId) {
+    try {
+      await partnerAdapter(o.partner).notifyDeposit?.(o.partnerOrderId, txHash);
+    } catch (err) {
+      console.error('[orders] notifyDeposit', orderId, err);
+    }
+  }
+  await publishOrder(orderId);
 }
 
 /** The custody provider saw the buy's coins arrive in the customer's wallet. */
@@ -360,8 +582,10 @@ export async function recheckOrder(actor: Actor, orderId: string) {
   const o = await prisma.order.findUnique({ where: { id: orderId }, include: { partner: true } });
   if (!o) throw notFound('Order');
   if (!o.partnerOrderId) throw conflict('This order has no partner reference yet.');
-  const s = await partnerAdapter(o.partner).getStatus(o.partnerOrderId);
-  await prisma.orderEvent.create({ data: { orderId, source: 'poll', detail: `Partner status: ${s.status.replace('_', ' ')}` } });
+  const adapter = partnerAdapter(o.partner);
+  const s = await adapter.getStatus(o.partnerOrderId, o.partnerSecret);
+  await prisma.orderEvent.create({ data: { orderId, source: 'poll', detail: `Partner status: ${s.raw ?? s.status.replace('_', ' ')}` } });
+  if (adapter.live && o.status !== 'NEEDS_REVIEW') await applyPartnerSnapshot(orderId, s, 'admin');
   await audit(actor, { category: 'orders', action: 'order.recheck', target: orderId, change: `Partner status: ${s.status}` });
   await publishOrder(orderId);
   return { partnerStatus: s.status, order: await getOrder(orderId) };
@@ -372,7 +596,7 @@ export async function resolveOrder(actor: Actor, orderId: string, note?: string)
   const o = await prisma.order.findUnique({ where: { id: orderId }, include: { partner: true } });
   if (!o) throw notFound('Order');
   if (o.status !== 'NEEDS_REVIEW') throw conflict('Only orders that need review can be resolved.');
-  const s = o.partnerOrderId ? await partnerAdapter(o.partner).getStatus(o.partnerOrderId) : { status: 'processing' as const, txHash: undefined };
+  const s = o.partnerOrderId ? await partnerAdapter(o.partner).getStatus(o.partnerOrderId, o.partnerSecret) : { status: 'processing' as const, txHash: undefined };
   const fresh = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
   if (fresh.status !== 'NEEDS_REVIEW') return getOrder(orderId); // a webhook moved it meanwhile
   let to: OrderStatus;
@@ -390,6 +614,42 @@ export async function resolveOrder(actor: Actor, orderId: string, note?: string)
     change: `${STATUS_LABEL.NEEDS_REVIEW} → ${STATUS_LABEL[to]}`,
   });
   return getOrder(orderId);
+}
+
+/**
+ * Live partners: ask for the status of open orders whose webhooks may have
+ * been missed. Runs from the job loop.
+ */
+export async function pollLivePartnerOrders() {
+  const cutoff = new Date(Date.now() - minutes(2));
+  const open = await prisma.order.findMany({
+    where: {
+      status: { in: ['AWAITING_PAYMENT', 'PAYMENT_CONFIRMED', 'CRYPTO_SENT', 'PAYOUT_SENT'] },
+      partnerOrderId: { not: null },
+      statusChangedAt: { lt: cutoff },
+      createdAt: { gt: new Date(Date.now() - 7 * 24 * 3600_000) },
+    },
+    include: { partner: true },
+    orderBy: { statusChangedAt: 'asc' },
+    take: 25,
+  });
+  let checked = 0;
+  for (const o of open) {
+    const adapter = partnerAdapter(o.partner);
+    if (!adapter.live) continue;
+    // Buys that never reached the partner's checkout expire after a day.
+    if (o.status === 'AWAITING_PAYMENT' && !o.partnerSecret && o.createdAt < new Date(Date.now() - 24 * 3600_000)) {
+      await transition(o.id, 'CANCELLED', 'system', 'Checkout was not completed within 24 hours');
+      continue;
+    }
+    try {
+      await applyPartnerSnapshot(o.id, await adapter.getStatus(o.partnerOrderId!, o.partnerSecret), 'poll');
+      checked++;
+    } catch (err) {
+      console.warn(`[orders] poll ${o.id}: ${(err as Error).message}`);
+    }
+  }
+  return checked;
 }
 
 /** Orders with no partner update for a while after payment get flagged. */

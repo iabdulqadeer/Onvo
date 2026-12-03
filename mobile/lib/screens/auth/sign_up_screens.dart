@@ -8,6 +8,7 @@ import '../../api/client.dart';
 import '../../api/format.dart';
 import '../../api/live.dart';
 import '../../api/models.dart';
+import '../../api/open_url.dart';
 import '../../api/session.dart';
 
 import '../../routes.dart';
@@ -19,6 +20,7 @@ import '../../widgets/buttons.dart';
 import '../../widgets/fields.dart';
 import '../../widgets/surfaces.dart';
 import 'auth_common.dart';
+import '../../brand.dart';
 
 class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key});
@@ -54,7 +56,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     return AuthScreen(
       back: false,
       content: [
-        Text('[BRAND]', style: AppText.display(21, weight: FontWeight.w700)),
+        Text(brandName, style: AppText.display(21, weight: FontWeight.w700)),
         const SizedBox(height: 44),
         AppCard(
           radius: 20,
@@ -676,7 +678,10 @@ class IdentityScreen extends StatefulWidget {
 class _IdentityScreenState extends State<IdentityScreen> with Busy {
   Future<void> _start() async {
     final api = Session.read(context).api;
-    await run(() => api.post('/v1/me/kyc'));
+    final r = await run(() => api.post('/v1/me/kyc'));
+    // Hosted identity check (Sumsub): continue in the browser; the app updates when the result arrives.
+    final url = r?['url'] as String?;
+    if (url != null && url.isNotEmpty) await openExternal(url);
   }
 
   @override
