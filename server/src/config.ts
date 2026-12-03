@@ -1,0 +1,58 @@
+import 'dotenv/config';
+import { z } from 'zod';
+
+const bool = z
+  .string()
+  .optional()
+  .transform((v) => v === 'true' || v === '1');
+
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().default(4000),
+  HOST: z.string().default('0.0.0.0'),
+  DATABASE_URL: z.string().min(1),
+  JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
+  /** Comma-separated list of allowed browser origins. */
+  CORS_ORIGINS: z.string().default('http://localhost:5173,http://127.0.0.1:5173'),
+  /** Used to sign simulated partner webhooks; real partners each have their own secret. */
+  WEBHOOK_SECRET: z.string().default('dev-webhook-secret'),
+  /** Public URL of this API, used as the target for simulated partner webhooks. */
+  PUBLIC_API_URL: z.string().default('http://localhost:4000'),
+
+  /** Adapters. `simulator` is built in; other values need the matching adapter module and keys. */
+  PARTNER_PROVIDER: z.string().default('simulator'),
+  CHAIN_PROVIDER: z.string().default('simulator'),
+  KYC_PROVIDER: z.string().default('simulator'),
+  EMAIL_PROVIDER: z.string().default('console'),
+  SCREENING_PROVIDER: z.string().default('simulator'),
+
+  /** Simulator timings in milliseconds. */
+  SIM_PAYMENT_DELAY_MS: z.coerce.number().default(4000),
+  SIM_CHAIN_DELAY_MS: z.coerce.number().default(5000),
+  SIM_KYC_DELAY_MS: z.coerce.number().default(6000),
+  /** 0..1: share of simulated partner payments that are declined. */
+  SIM_FAILURE_RATE: z.coerce.number().min(0).max(1).default(0),
+  /** Return email codes in API responses (never in production). */
+  EXPOSE_DEV_CODES: bool,
+  /** Minutes without a partner update after payment before an order needs review. */
+  STUCK_AFTER_MINUTES: z.coerce.number().default(15),
+  /** Sign-in, sign-up and code attempts per IP per minute. */
+  AUTH_RATE_LIMIT: z.coerce.number().default(10),
+  DISABLE_JOBS: bool,
+  /** Seconds between simulated customer orders from demo accounts (0 = off). Makes the admin feed move. */
+  SIM_BACKGROUND_ORDERS_SECONDS: z.coerce.number().default(0),
+});
+
+const parsed = schema.safeParse(process.env);
+if (!parsed.success) {
+  console.error('Invalid environment:', z.prettifyError(parsed.error));
+  process.exit(1);
+}
+
+export const config = {
+  ...parsed.data,
+  isProd: parsed.data.NODE_ENV === 'production',
+  exposeDevCodes: parsed.data.NODE_ENV !== 'production' && (parsed.data.EXPOSE_DEV_CODES || parsed.data.EMAIL_PROVIDER === 'console'),
+  corsOrigins: parsed.data.CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean),
+};
+export type Config = typeof config;

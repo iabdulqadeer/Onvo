@@ -1,0 +1,532 @@
+// Onvo: crypto on/off-ramp. PostgreSQL schema.
+// Amounts are Decimal(30, 8); asset codes look like USDT_TRC20, USDC_ERC20, BTC.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Customers ─────────────────────────────
+
+enum KycStatus {
+  NOT_STARTED
+  PENDING
+  LEVEL1
+  LEVEL2
+  REJECTED
+}
+
+enum UserStatus {
+  ACTIVE
+  FROZEN
+}
+
+model User {
+  id                     String     @id @default(cuid())
+  email                  String     @unique
+  name                   String     @default("")
+  country                String
+  passwordHash           String
+  emailVerifiedAt        DateTime?
+  totpSecret             String?
+  totpPendingSecret      String?
+  totpEnabled            Boolean    @default(false)
+  backupCodeHashes       String[]   @default([])
+  faceIdEnabled          Boolean    @default(false)
+  kycStatus              KycStatus  @default(NOT_STARTED)
+  kycVendor              String?
+  kycDocument            String?
+  kycReviewedAt          DateTime?
+  status                 UserStatus @default(ACTIVE)
+  limitBuyDaily          Decimal    @default(5000) @db.Decimal(30, 8)
+  limitSellDaily         Decimal    @default(5000) @db.Decimal(30, 8)
+  limitWithdrawDaily     Decimal    @default(3000) @db.Decimal(30, 8)
+  withdrawalsPausedUntil DateTime?
+  createdAt              DateTime   @default(now())
+  updatedAt              DateTime   @updatedAt
+
+  sessions        Session[]
+  kycChecks       KycCheck[]
+  balances        Balance[]
+  ledger          LedgerEntry[]
+  depositAddrs    DepositAddress[]
+  addressBook     AddressBookEntry[]
+  orders          Order[]
+  transfers       Transfer[]
+  quotes          Quote[]
+  notes           Note[]
+  alerts          ComplianceAlert[]
+  payoutAccounts  PayoutAccount[]
+}
+
+/// Refresh-token session for a customer or a staff member.
+model Session {
+  id          String    @id @default(cuid())
+  userId      String?
+  staffId     String?
+  refreshHash String    @unique
+  deviceName  String    @default("Unknown device")
+  ip          String    @default("")
+  location    String    @default("")
+  createdAt   DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now())
+  expiresAt   DateTime
+  revokedAt   DateTime?
+
+  user  User?  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  staff Staff? @relation(fields: [staffId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([staffId])
+}
+
+enum CodePurpose {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+}
+
+model EmailCode {
+  id        String      @id @default(cuid())
+  email     String
+  purpose   CodePurpose
+  codeHash  String
+  attempts  Int         @default(0)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime    @default(now())
+
+  @@index([email, purpose])
+}
+
+model KycCheck {
+  id          String    @id @default(cuid())
+  userId      String
+  vendor      String
+  reference   String    @unique
+  status      KycStatus
+  document    String?
+  reason      String?
+  createdAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model PayoutAccount {
+  id       String  @id @default(cuid())
+  userId   String
+  method   String // bank | card
+  label    String
+  detail   String
+  currency String
+  user     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ───────────────────────────── Wallet ─────────────────────────────
+
+model Balance {
+  userId    String
+  asset     String
+  amount    Decimal  @default(0) @db.Decimal(30, 8)
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, asset])
+}
+
+/// Append-only double-entry style ledger. A balance is the sum of its entries.
+model LedgerEntry {
+  id        String   @id @default(cuid())
+  userId    String
+  asset     String
+  amount    Decimal  @db.Decimal(30, 8)
+  kind      String // order_credit | order_debit | deposit | withdrawal | withdrawal_reversal | adjustment
+  refId     String?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, asset])
+}
+
+model DepositAddress {
+  id        String   @id @default(cuid())
+  userId    String
+  network   String // TRC20 | ERC20 | BEP20 | BTC
+  address   String   @unique
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, network])
+}
+
+model AddressBookEntry {
+  id        String   @id @default(cuid())
+  userId    String
+  label     String
+  network   String
+  address   String
+  unlocksAt DateTime
+  createdAt DateTime @default(now())
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transfers Transfer[]
+
+  @@unique([userId, network, address])
+}
+
+enum TransferDirection {
+  IN
+  OUT
+}
+
+enum TransferStatus {
+  PENDING_APPROVAL
+  PROCESSING
+  SENT
+  COMPLETED
+  REJECTED
+  FAILED
+  HELD
+}
+
+enum Risk {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+model Transfer {
+  id            String            @id @default(cuid())
+  userId        String
+  direction     TransferDirection
+  asset         String
+  amount        Decimal           @db.Decimal(30, 8)
+  networkFee    Decimal           @default(0) @db.Decimal(30, 8)
+  usdValue      Decimal           @default(0) @db.Decimal(30, 8)
+  address       String
+  addressBookId String?
+  status        TransferStatus
+  risk          Risk              @default(LOW)
+  txHash        String?
+  decidedById   String?
+  decidedAt     DateTime?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  addressBook AddressBookEntry? @relation(fields: [addressBookId], references: [id], onDelete: SetNull)
+  decidedBy   Staff?            @relation(fields: [decidedById], references: [id])
+
+  @@index([userId, createdAt])
+  @@index([status])
+}
+
+model TreasuryAsset {
+  asset      String   @id
+  label      String
+  hot        Decimal  @db.Decimal(30, 8)
+  cold       Decimal  @db.Decimal(30, 8)
+  dailyLimit Decimal  @db.Decimal(30, 8)
+  sortOrder  Int      @default(0)
+  updatedAt  DateTime @updatedAt
+}
+
+model Reconciliation {
+  id       String   @id @default(cuid())
+  ranAt    DateTime @default(now())
+  ranBy    String
+  results  Json
+}
+
+// ───────────────────────────── Trading ─────────────────────────────
+
+enum Side {
+  BUY
+  SELL
+}
+
+enum PartnerMode {
+  LIVE
+  SANDBOX
+}
+
+model Partner {
+  id              String      @id // slug: transak, moonpay …
+  name            String
+  via             String
+  supportsBuy     Boolean     @default(true)
+  supportsSell    Boolean     @default(true)
+  methods         String[]
+  feeRate         Decimal     @db.Decimal(10, 6)
+  weight          Int         @default(10)
+  enabled         Boolean     @default(true)
+  mode            PartnerMode @default(LIVE)
+  baselineSuccess Int         @default(95)
+  lastWebhookAt   DateTime?
+  createdAt       DateTime    @default(now())
+
+  orders Order[]
+}
+
+model CountryOverride {
+  id        String   @id @default(cuid())
+  country   String
+  kind      String // prefer_method | block | only
+  partnerId String?
+  method    String?
+  label     String
+  createdAt DateTime @default(now())
+}
+
+model FeeRule {
+  id        String   @id @default(cuid())
+  country   String? // null = all countries
+  method    String? // null = any
+  coins     String[] @default([]) // empty = any (USDT, USDC, BTC)
+  side      Side
+  percent   Decimal  @db.Decimal(10, 4)
+  minUsd    Decimal  @db.Decimal(30, 8)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Quote {
+  id           String   @id @default(cuid())
+  userId       String?
+  side         Side
+  fiatCurrency String
+  fiatAmount   Decimal  @db.Decimal(30, 8)
+  cryptoAmount Decimal? @db.Decimal(30, 8)
+  asset        String
+  country      String
+  destination  String // inapp | external
+  offers       Json
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+enum OrderStatus {
+  CREATED
+  AWAITING_PAYMENT
+  PAYMENT_CONFIRMED
+  CRYPTO_SENT
+  PAYOUT_SENT
+  COMPLETED
+  NEEDS_REVIEW
+  FAILED
+  REFUNDED
+  CANCELLED
+}
+
+model Order {
+  id                 String      @id // R-20417
+  number             Int         @unique @default(autoincrement())
+  userId             String
+  side               Side
+  status             OrderStatus @default(CREATED)
+  fiatCurrency       String
+  fiatAmount         Decimal     @db.Decimal(30, 8)
+  usdValue           Decimal     @db.Decimal(30, 8)
+  asset              String
+  cryptoAmount       Decimal     @db.Decimal(30, 8)
+  partnerId          String
+  partnerOrderId     String?
+  paymentMethod      String
+  destinationType    String // inapp | external (buy) · inapp | own (sell source)
+  destinationAddress String?
+  payoutAccountId    String?
+  payoutLabel        String?
+  partnerFee         Decimal     @db.Decimal(30, 8)
+  platformFee        Decimal     @db.Decimal(30, 8)
+  txHash             String?
+  depositAddress     String?
+  country            String
+  failureReason      String?
+  statusChangedAt    DateTime    @default(now())
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  user    User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  partner Partner      @relation(fields: [partnerId], references: [id])
+  events  OrderEvent[]
+  notes   Note[]
+
+  @@index([userId, createdAt])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model OrderEvent {
+  id        String       @id @default(cuid())
+  orderId   String
+  from      OrderStatus?
+  to        OrderStatus?
+  source    String // api | webhook | poll | system | admin
+  detail    String
+  createdAt DateTime     @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+}
+
+model Note {
+  id         String   @id @default(cuid())
+  orderId    String?
+  userId     String?
+  authorId   String?
+  authorName String
+  body       String
+  createdAt  DateTime @default(now())
+
+  order  Order? @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  user   User?  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  author Staff? @relation(fields: [authorId], references: [id])
+}
+
+// ───────────────────────────── Compliance ─────────────────────────────
+
+enum Severity {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum AlertStatus {
+  OPEN
+  ESCALATED
+  CLEARED
+  REPORTED
+}
+
+model ComplianceAlert {
+  id          String      @id @default(cuid())
+  number      Int         @unique @default(autoincrement())
+  severity    Severity
+  kind        String
+  title       String
+  description String
+  subject     String
+  source      String
+  userId      String?
+  orderId     String?
+  transferId  String?
+  status      AlertStatus @default(OPEN)
+  assigneeId  String?
+  caseNote    String?
+  closedAt    DateTime?
+  createdAt   DateTime    @default(now())
+
+  user     User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
+  assignee Staff? @relation(fields: [assigneeId], references: [id])
+
+  @@index([status])
+}
+
+model BlockedCountry {
+  code      String   @id
+  name      String
+  createdAt DateTime @default(now())
+}
+
+model TravelRuleMessage {
+  id           String   @id @default(cuid())
+  ref          String
+  direction    String // outgoing | incoming
+  counterparty String
+  status       String // waiting | accepted | not_required | rejected
+  createdAt    DateTime @default(now())
+}
+
+// ───────────────────────────── Staff ─────────────────────────────
+
+enum StaffRole {
+  SUPPORT
+  OPERATIONS
+  COMPLIANCE
+  FINANCE
+  ADMIN
+}
+
+enum StaffStatus {
+  INVITED
+  ACTIVE
+  DISABLED
+}
+
+model Staff {
+  id              String      @id @default(cuid())
+  email           String      @unique
+  name            String
+  role            StaffRole
+  status          StaffStatus @default(INVITED)
+  passwordHash    String?
+  totpSecret      String?
+  twoFactorMethod String? // Authenticator | Security key
+  inviteTokenHash String?     @unique
+  lastActiveAt    DateTime?
+  createdAt       DateTime    @default(now())
+
+  sessions  Session[]
+  notes     Note[]
+  alerts    ComplianceAlert[]
+  decisions Transfer[]
+}
+
+model RolePermission {
+  role       StaffRole
+  permission String
+
+  @@id([role, permission])
+}
+
+/// A change to the permission matrix; a second admin must approve it.
+model PermissionChange {
+  id            String    @id @default(cuid())
+  role          StaffRole
+  permission    String
+  grant         Boolean
+  requestedById String
+  requestedBy   String
+  approvedBy    String?
+  status        String    @default("pending") // pending | approved | rejected
+  createdAt     DateTime  @default(now())
+  decidedAt     DateTime?
+}
+
+/// Immutable. A database trigger rejects UPDATE and DELETE.
+model AuditLog {
+  id        BigInt   @id @default(autoincrement())
+  at        DateTime @default(now())
+  actorType String // staff | user | system
+  actorId   String?
+  actorName String
+  category  String // orders | wallet | compliance | config | access
+  action    String
+  target    String
+  change    String
+  ip        String   @default("")
+  meta      Json?
+
+  @@index([at])
+  @@index([category, at])
+}
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
