@@ -7,9 +7,15 @@
  * stores with the operation, so a retry after a timeout reuses it and Vaultody
  * carries the operation out at most once.
  *
+ * With a signing key (required from 1 January 2027), every request also carries
+ * a key-pair signature over the same fields (see keypair.ts). Vaultody then
+ * replays a repeated write's first response instead of running it again.
+ *
  * Docs: https://developers.vaultody.com/get-started/authentication
+ *       https://developers.vaultody.com/get-started/request-signing
  */
 import { createHmac, randomUUID } from 'node:crypto';
+import { keypairMessage, keypairSign, type SigningKey } from './keypair.ts';
 
 export const VAULTODY_BASE_URL = 'https://rest.vaultody.com';
 export const VAULTODY_API_VERSION = '2026-03-20';
@@ -21,6 +27,8 @@ export interface VaultodyCredentials {
   passphrase: string;
   baseUrl?: string;
   apiVersion?: string;
+  /** Ed25519 or P-256 private key registered on the API key (Dashboard → API Keys → Request signing). */
+  signingKey?: SigningKey | null;
 }
 
 export class VaultodyError extends Error {
@@ -86,6 +94,16 @@ export interface Page<T> {
   items: T[];
 }
 
+/** What to do about request-signing refusals, added to Vaultody's message. */
+const KEYPAIR_HINTS: Record<string, string> = {
+  api_keypair_required: 'Set VAULTODY_SIGNING_KEY (or VAULTODY_SIGNING_KEY_FILE) and register its public key on the API key in the Vaultody Dashboard.',
+  missing_api_keypair_sign: 'The API key has a signing key: set VAULTODY_SIGNING_KEY on the server to the matching private key.',
+  unknown_api_keypair_id: 'The server\'s signing key is not registered (or not yet approved) on this API key. Compare fingerprints in Admin → Crypto.',
+  invalid_api_keypair_sign: 'The key-pair signature did not verify. Check that VAULTODY_SIGNING_KEY is the private key registered on this API key.',
+  duplicate_api_request: 'Vaultody already carried out this write: check its result instead of sending it again.',
+  api_nonce_reused: 'A different request reused an operation nonce.',
+};
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class VaultodyClient {
@@ -115,7 +133,10 @@ export class VaultodyClient {
     for (let attempt = 0; attempt < attempts; attempt++) {
       const nonce = writeNonce ?? randomUUID();
       const timestamp = Math.floor(Date.now() / 1000).toString();
-      const signature = sign(this.creds.apiSecret, v2Message({ timestamp, method, path, apiVersion: this.version, passphrase: this.creds.passphrase, nonce, query, body }));
+      const fields = { timestamp, method, path, apiVersion: this.version, passphrase: this.creds.passphrase, nonce, query, body };
+      const signature = sign(this.creds.apiSecret, v2Message(fields));
+      const key = this.creds.signingKey;
+      const keypair: Record<string, string> = key ? { 'x-api-keypair-sign': keypairSign(key, keypairMessage({ apiKey: this.creds.apiKey, ...fields })), 'x-api-keypair-id': key.fingerprint } : {};
       try {
         const res = await this.fetchImpl(`${this.base}${path}${query ? `?${query}` : ''}`, {
           method,
@@ -129,6 +150,7 @@ export class VaultodyClient {
             'x-api-passphrase': this.creds.passphrase,
             'x-api-version': this.version,
             'x-api-nonce': nonce,
+            ...keypair,
           },
           signal: AbortSignal.timeout(20_000),
         });
@@ -141,7 +163,7 @@ export class VaultodyClient {
         }
         if (!res.ok || json.error) {
           const e = json.error ?? { code: 'http_' + res.status, message: `HTTP ${res.status}` };
-          throw new VaultodyError(res.status, e.code, e.message, json.requestId, e.details);
+          throw new VaultodyError(res.status, e.code, KEYPAIR_HINTS[e.code] ? `${e.message} ${KEYPAIR_HINTS[e.code]}` : e.message, json.requestId, e.details);
         }
         return { data: json.data as T, requestId: json.requestId };
       } catch (err) {
@@ -221,6 +243,15 @@ export class VaultodyClient {
     return this.item<TransactionRequest>('GET', `/transaction-requests/${id}`);
   }
 
+  /** Signing keys on the calling API key. Needs only the HMAC signature, so it answers even when the key pair is wrong. */
+  listSigningKeys() {
+    return this.page<SigningKeyInfo>('/api-keys/current/signing-keys');
+  }
+
+  get signingFingerprint() {
+    return this.creds.signingKey?.fingerprint ?? null;
+  }
+
   listAssetsByVaultAccount(vaultId: string, vaultAccountId: string) {
     return this.page<VaultAccountAsset>(`/vaults/${vaultId}/vault-accounts/${vaultAccountId}/list-assets`);
   }
@@ -288,6 +319,14 @@ export interface TransactionRequest {
   network?: string;
   vaultAccountId?: string;
   failedReason?: string;
+}
+
+export interface SigningKeyInfo {
+  fingerprint: string;
+  algorithm: 'ed25519' | 'p-256' | string;
+  status: string;
+  createdTimestamp?: number;
+  approvedTimestamp?: number;
 }
 
 export interface VaultAccountAsset {

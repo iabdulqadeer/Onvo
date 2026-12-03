@@ -1,8 +1,10 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, createPublicKey, generateKeyPairSync, verify } from 'node:crypto';
 import { afterAll, describe, expect, it } from 'vitest';
 import { prisma } from '../src/db.ts';
 import { simWebhookSecret } from '../src/integrations/simulator.ts';
 import { sign, v2Message, VaultodyClient } from '../src/integrations/vaultody/client.ts';
+import { keypairMessage, parseSigningKey } from '../src/integrations/vaultody/keypair.ts';
+import { VaultodyProvider } from '../src/integrations/vaultody/provider.ts';
 import { setSetting, DEFAULT_SETTINGS } from '../src/services/settings.ts';
 import { api, getApp, loginCustomer, loginStaff, totpFor, waitFor } from './helpers.ts';
 
@@ -67,6 +69,77 @@ describe('Vaultody request signing', () => {
       const msg = v2Message({ timestamp: call.headers['x-api-timestamp']!, method: 'POST', path: '/vaults/v1/vault-account', apiVersion: call.headers['x-api-version']!, passphrase: 'pp', nonce: 'same-op', query: '', body: call.body! });
       expect(call.headers['x-api-sign']).toBe(sign(secret, msg));
     }
+  });
+});
+
+describe('Vaultody key-pair signing', () => {
+  const pem = (type: 'ed25519' | 'ec') =>
+    (type === 'ed25519' ? generateKeyPairSync('ed25519') : generateKeyPairSync('ec', { namedCurve: 'prime256v1' })).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+
+  it('reads Ed25519 and P-256 keys, also with literal \\n, and refuses anything else', () => {
+    const ed = parseSigningKey(pem('ed25519'));
+    expect(ed.algorithm).toBe('ed25519');
+    expect(ed.fingerprint).toMatch(/^SHA256:[A-Za-z0-9+/]{43}$/);
+    expect(parseSigningKey(pem('ec').replace(/\n/g, '\\n')).algorithm).toBe('p-256');
+    const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    expect(() => parseSigningKey(rsa.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString())).toThrow(/Ed25519 or ECDSA P-256/);
+    expect(() => parseSigningKey(createPublicKey(ed.privateKey).export({ type: 'spki', format: 'pem' }).toString())).toThrow(/PRIVATE key/);
+    expect(() => parseSigningKey('nonsense')).toThrow(/not a readable/);
+  });
+
+  it('builds the ten-line string', () => {
+    expect(keypairMessage({ apiKey: 'k', timestamp: '1', method: 'get', path: '/p', apiVersion: 'v', passphrase: 'pp', nonce: 'n', query: '', body: '' })).toBe(
+      'vaultody-request-keypair-v1\nk\n1\nGET\n/p\nv\npp\nn\n\n',
+    );
+  });
+
+  for (const type of ['ed25519', 'ec'] as const) {
+    it(`signs every request with ${type === 'ec' ? 'P-256' : 'Ed25519'}, a fresh nonce for each GET retry`, async () => {
+      const key = parseSigningKey(pem(type));
+      const calls: { url: string; headers: Record<string, string> }[] = [];
+      const fakeFetch = (async (url: string, init: RequestInit) => {
+        calls.push({ url, headers: init.headers as Record<string, string> });
+        if (calls.length === 1) return new Response('{"error":{"code":"technical_issues","message":"x"}}', { status: 503 });
+        return new Response(JSON.stringify({ data: { limit: 2, offset: 0, total: 0, items: [] } }), { status: 200 });
+      }) as unknown as typeof fetch;
+      const c = new VaultodyClient({ apiKey: 'k', apiSecret: Buffer.from('s').toString('base64'), passphrase: 'pp', signingKey: key }, fakeFetch);
+      await c.page('/vaults/test', { limit: 5 });
+      expect(calls).toHaveLength(2);
+      expect(calls[0]!.headers['x-api-nonce']).not.toBe(calls[1]!.headers['x-api-nonce']);
+      for (const { headers: h } of calls) {
+        expect(h['x-api-keypair-id']).toBe(key.fingerprint);
+        const msg = keypairMessage({ apiKey: 'k', timestamp: h['x-api-timestamp']!, method: 'GET', path: '/vaults/test', apiVersion: h['x-api-version']!, passphrase: 'pp', nonce: h['x-api-nonce']!, query: 'limit=5', body: '' });
+        const ok = verify(type === 'ed25519' ? null : 'sha256', Buffer.from(msg), createPublicKey(key.privateKey), Buffer.from(h['x-api-keypair-sign']!, 'base64'));
+        expect(ok).toBe(true);
+      }
+    });
+  }
+
+  it('sends no key-pair headers without a key, and explains signing refusals', async () => {
+    const fakeFetch = (async (_u: string, init: RequestInit) => {
+      expect((init.headers as Record<string, string>)['x-api-keypair-sign']).toBeUndefined();
+      return new Response('{"error":{"code":"api_keypair_required","message":"Signing key required."}}', { status: 403 });
+    }) as unknown as typeof fetch;
+    const c = new VaultodyClient({ apiKey: 'k', apiSecret: 'cw==', passphrase: 'pp' }, fakeFetch);
+    await expect(c.page('/vaults/main')).rejects.toThrow(/VAULTODY_SIGNING_KEY/);
+  });
+
+  it('compares the server key with the keys registered on the API key', async () => {
+    const key = parseSigningKey(pem('ed25519'));
+    const withKeys = (items: object[], signingKey: typeof key | null) =>
+      new VaultodyProvider(new VaultodyClient({ apiKey: 'k', apiSecret: 'cw==', passphrase: 'pp', signingKey }, (async () => new Response(JSON.stringify({ data: { limit: 2, offset: 0, total: items.length, items } }))) as unknown as typeof fetch));
+    const before = new Date('2026-12-03T00:00:00Z');
+    const after = new Date('2027-01-02T00:00:00Z');
+
+    expect((await withKeys([{ fingerprint: key.fingerprint, algorithm: 'ed25519', status: 'active' }], key).signingStatus(after)).ok).toBe(true);
+    const pending = await withKeys([{ fingerprint: key.fingerprint, algorithm: 'ed25519', status: 'pending' }], key).signingStatus(before);
+    expect(pending.ok).toBe(false);
+    expect(pending.message).toMatch(/approve/);
+    expect((await withKeys([{ fingerprint: 'SHA256:other', algorithm: 'ed25519', status: 'active' }], key).signingStatus(before)).message).toMatch(/not registered/);
+    expect((await withKeys([], key).signingStatus(before)).ok).toBe(true);
+    expect((await withKeys([], key).signingStatus(after)).ok).toBe(false);
+    expect((await withKeys([], null).signingStatus(before)).message).toMatch(/1 January 2027/);
+    expect((await withKeys([{ fingerprint: 'SHA256:x', algorithm: 'p-256', status: 'active' }], null).signingStatus(before)).message).toMatch(/server has none/);
   });
 });
 

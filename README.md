@@ -154,14 +154,40 @@ A disabled feature is hidden in the apps, and the API refuses it with
 5. When you are ready, switch to the main network. Wallets made on the test
    network stay separate and are not reused.
 
+### Request signing (required from 1 January 2027)
+
+From 1 January 2027 Vaultody refuses any API key without a signing key. The
+server signs every request with your private key as well as with HMAC.
+
+1. Generate a key pair on the server. Keep `private.pem` readable only by the
+   API process:
+
+   ```bash
+   openssl genpkey -algorithm ed25519 -out private.pem
+   ```
+
+2. Set `VAULTODY_SIGNING_KEY_FILE=/path/to/private.pem` (or put the PEM text
+   in `VAULTODY_SIGNING_KEY`), then restart the API. If the key is unreadable,
+   or is not Ed25519 or P-256, the server refuses to start.
+3. *Admin → Crypto → Request signing* shows the public key and its
+   fingerprint. In the Vaultody Dashboard, open *Developers → API Keys*, then
+   the key, then *Request signing → Set up signing*. Paste the public key,
+   sign the one-time challenge with OpenSSL, and have an account owner approve
+   it in the Vaultody mobile app.
+4. Press **Test connection**. It lists the keys registered on the API key and
+   confirms that the server's key is there and active.
+
+Deploy the key before the owner approves it. Until approval, Vaultody ignores
+the extra headers, so requests keep working through the switch. To rotate,
+add the new key as a second key, switch `VAULTODY_SIGNING_KEY_FILE`, then
+remove the old key.
+
 Without keys the API uses a custody simulator outside production. The
 simulator sends Vaultody-shaped signed webhooks through the same route, so
 every flow works locally. Use the dev deposit button on a wallet to fund it.
 
 Notes:
 
-- Vaultody requires key-pair request signing from 1 January 2027.
-  `server/src/integrations/vaultody/client.ts` holds the signing code.
 - Behind an HTTP proxy (such as this repository's cloud sandbox), start Node
   with `NODE_USE_ENV_PROXY=1` so the API can reach Vaultody.
 

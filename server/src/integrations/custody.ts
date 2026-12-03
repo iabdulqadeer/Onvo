@@ -31,6 +31,18 @@ export interface CustodyStatus {
   vaultId?: string;
   vaultName?: string;
   vaults?: { id: string; name: string }[];
+  signing?: SigningStatus;
+}
+
+/** Key-pair request signing (Vaultody only). */
+export interface SigningStatus {
+  ok: boolean;
+  message: string;
+  /** The fingerprint of the server's key, or null without one. */
+  fingerprint: string | null;
+  registered: { fingerprint: string; algorithm: string; status: string }[];
+  /** Whether the date has passed from which Vaultody refuses keys without one. */
+  required: boolean;
 }
 
 export interface SendInput {

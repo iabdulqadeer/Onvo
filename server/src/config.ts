@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { z } from 'zod';
+import { loadSigningKey, type SigningKey } from './integrations/vaultody/keypair.ts';
 
 const bool = z
   .string()
@@ -38,6 +39,12 @@ const schema = z.object({
   /** Signing Secret of the webhook endpoint (Dashboard → Developers → Webhooks), for the X-Signature check. */
   VAULTODY_WEBHOOK_SECRET: z.string().default(''),
   VAULTODY_BASE_URL: z.string().default('https://rest.vaultody.com'),
+  /**
+   * Request-signing private key (Ed25519 or P-256, PEM), required by Vaultody from
+   * 1 January 2027. Give the PEM text (literal \n allowed) or a path to private.pem.
+   */
+  VAULTODY_SIGNING_KEY: z.string().default(''),
+  VAULTODY_SIGNING_KEY_FILE: z.string().default(''),
 
   /** Simulator timings in milliseconds. */
   SIM_PAYMENT_DELAY_MS: z.coerce.number().default(4000),
@@ -62,10 +69,19 @@ if (!parsed.success) {
   process.exit(1);
 }
 
+let vaultodySigningKey: SigningKey | null = null;
+try {
+  vaultodySigningKey = loadSigningKey(parsed.data);
+} catch (err) {
+  console.error('Invalid environment:', (err as Error).message);
+  process.exit(1);
+}
+
 export const config = {
   ...parsed.data,
   isProd: parsed.data.NODE_ENV === 'production',
   exposeDevCodes: parsed.data.NODE_ENV !== 'production' && (parsed.data.EXPOSE_DEV_CODES || parsed.data.EMAIL_PROVIDER === 'console'),
+  vaultodySigningKey,
   vaultodyConfigured: Boolean(parsed.data.VAULTODY_API_KEY && parsed.data.VAULTODY_API_SECRET && parsed.data.VAULTODY_PASSPHRASE),
   corsOrigins: parsed.data.CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean),
 };

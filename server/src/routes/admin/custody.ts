@@ -1,3 +1,4 @@
+import { createPublicKey } from 'node:crypto';
 /**
  * Admin: the Vaultody integration, per-asset switches, feature switches, swap
  * settings, swaps and business profile reviews.
@@ -79,7 +80,17 @@ export async function adminCustodyRoutes(app: FastifyInstance) {
         apiSecret: !!config.VAULTODY_API_SECRET,
         passphrase: !!config.VAULTODY_PASSPHRASE,
         webhookSecret: !!config.VAULTODY_WEBHOOK_SECRET,
+        signingKey: !!config.vaultodySigningKey,
       },
+      // The public half only: safe to show, and what goes in the Dashboard.
+      signingKey: config.vaultodySigningKey
+        ? {
+            algorithm: config.vaultodySigningKey.algorithm,
+            fingerprint: config.vaultodySigningKey.fingerprint,
+            publicKeyPem: createPublicKey(config.vaultodySigningKey.privateKey).export({ type: 'spki', format: 'pem' }).toString(),
+          }
+        : null,
+      signingRequiredFrom: '2027-01-01',
       baseUrl: config.VAULTODY_BASE_URL,
       webhookUrl: `${base.replace(/\/$/, '')}/webhooks/vaultody`,
       webhookEvents: [

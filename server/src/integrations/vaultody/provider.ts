@@ -25,8 +25,10 @@ import {
   type FeeInput,
   type ProviderAsset,
   type SendInput,
+  type SigningStatus,
 } from '../custody.ts';
-import { VaultodyClient, VaultodyError, type SupportedAsset } from './client.ts';
+import { VaultodyClient, VaultodyError, type SigningKeyInfo, type SupportedAsset } from './client.ts';
+import { KEYPAIR_REQUIRED_FROM } from './keypair.ts';
 
 export class VaultodyProvider implements CustodyProvider {
   readonly id = 'vaultody' as const;
@@ -42,6 +44,7 @@ export class VaultodyProvider implements CustodyProvider {
         apiSecret: config.VAULTODY_API_SECRET,
         passphrase: config.VAULTODY_PASSPHRASE,
         baseUrl: config.VAULTODY_BASE_URL,
+        signingKey: config.vaultodySigningKey,
       });
   }
 
@@ -77,12 +80,38 @@ export class VaultodyProvider implements CustodyProvider {
       const page = await this.client.listVaults(s.networkType);
       const vaults = page.items.map((v) => ({ id: v.id, name: v.name }));
       const v = s.vaultId ? vaults.find((x) => x.id === s.vaultId) : vaults[0];
-      if (!v) return { ok: false, vaults, message: s.vaultId ? `Vault ${s.vaultId} was not found on this key.` : `This key sees no ${s.networkType} Vault. Create one in the Dashboard.` };
-      return { ok: true, vaults, vaultId: v.id, vaultName: v.name, message: `Connected to "${v.name}" (${s.networkType === 'main' ? 'mainnet' : 'testnet'}).` };
+      const signing = await this.signingStatus();
+      if (!v) return { ok: false, vaults, signing, message: s.vaultId ? `Vault ${s.vaultId} was not found on this key.` : `This key sees no ${s.networkType} Vault. Create one in the Dashboard.` };
+      return { ok: signing.ok, vaults, signing, vaultId: v.id, vaultName: v.name, message: `Connected to "${v.name}" (${s.networkType === 'main' ? 'mainnet' : 'testnet'}). ${signing.message}` };
     } catch (err) {
       const e = err as VaultodyError;
-      return { ok: false, message: e.code ? `${e.code}: ${e.message}` : String(err) };
+      const signing = await this.signingStatus().catch(() => undefined);
+      return { ok: false, signing, message: e.code ? `${e.code}: ${e.message}` : String(err) };
     }
+  }
+
+  /**
+   * Compares the server's signing key with the keys registered on the API key.
+   * The list endpoint needs only HMAC, so it answers even when the key pair is wrong.
+   */
+  async signingStatus(now = new Date()): Promise<SigningStatus> {
+    const ours = this.client.signingFingerprint;
+    const required = now >= KEYPAIR_REQUIRED_FROM;
+    let registered: SigningKeyInfo[] = [];
+    try {
+      registered = (await this.client.listSigningKeys()).items;
+    } catch (err) {
+      return { ok: !required && !ours, fingerprint: ours, registered: [], required, message: `Could not list signing keys: ${(err as Error).message}` };
+    }
+    const reg = registered.map((k) => ({ fingerprint: k.fingerprint, algorithm: k.algorithm, status: k.status }));
+    const match = ours ? registered.find((k) => k.fingerprint === ours) : undefined;
+    const base = { fingerprint: ours, registered: reg, required };
+    if (match && match.status === 'active') return { ...base, ok: true, message: 'Request signing is set up.' };
+    if (match) return { ...base, ok: false, message: `The server's signing key is registered but ${match.status}: an account owner must approve it in the Vaultody app.` };
+    if (ours && registered.length) return { ...base, ok: false, message: `The server signs with ${ours}, which is not registered on this API key. Remove any key that is not yours.` };
+    if (ours) return { ...base, ok: !required, message: `Register the server's public key (${ours}) on the API key in the Dashboard${required ? '' : ' before 1 January 2027'}.` };
+    if (registered.length) return { ...base, ok: false, message: 'The API key has a signing key but the server has none: set VAULTODY_SIGNING_KEY.' };
+    return { ...base, ok: !required, message: required ? 'Vaultody refuses API keys without a signing key: set VAULTODY_SIGNING_KEY and register its public key.' : 'No signing key yet. Vaultody requires one from 1 January 2027.' };
   }
 
   async createAccount(name: string, nonce: string) {

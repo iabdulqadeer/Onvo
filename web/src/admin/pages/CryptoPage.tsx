@@ -21,7 +21,9 @@ interface Integration {
   settings: CustodySettings;
   state: { enabled: boolean; switchedOn: boolean; provider: string | null; live: boolean; configured: boolean; networkType: string };
   configured: boolean;
-  secrets: { apiKey: boolean; apiSecret: boolean; passphrase: boolean; webhookSecret: boolean };
+  secrets: { apiKey: boolean; apiSecret: boolean; passphrase: boolean; webhookSecret: boolean; signingKey: boolean };
+  signingKey: { algorithm: 'ed25519' | 'p-256'; fingerprint: string; publicKeyPem: string } | null;
+  signingRequiredFrom: string;
   baseUrl: string;
   webhookUrl: string;
   webhookEvents: string[];
@@ -110,6 +112,52 @@ export function CryptoPage() {
   );
 }
 
+/** Key-pair request signing: required by Vaultody from 1 January 2027. */
+function SigningCard({ data }: { data: Integration }) {
+  const [copied, setCopied] = useState(false);
+  const key = data.signingKey;
+  const daysLeft = Math.ceil((new Date(`${data.signingRequiredFrom}T00:00:00Z`).getTime() - Date.now()) / 86_400_000);
+  return (
+    <Card head="bar" title="Request signing" sub="A key pair signs every Vaultody request" labelledBy="signing">
+      <div className="card__body">
+        <div className="kv-row">
+          <span>Signing key</span>
+          {key ? <Pill tone="success">{key.algorithm === 'ed25519' ? 'Ed25519' : 'ECDSA P-256'}</Pill> : <Pill tone={daysLeft > 0 ? 'warn' : 'danger'}>Not set</Pill>}
+        </div>
+        {key ? (
+          <>
+            <p className="field-label">Fingerprint (must match the Dashboard)</p>
+            <p className="mono address-box__text">{key.fingerprint}</p>
+            <p className="field-label">Public key to paste in Vaultody (Developers → API Keys → Request signing)</p>
+            <pre className="mono address-box__text" style={{ whiteSpace: 'pre-wrap', fontSize: 12 }}>{key.publicKeyPem}</pre>
+            <div className="btn-row">
+              <button
+                type="button"
+                className="btn btn--secondary"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(key.publicKeyPem);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 2000);
+                }}
+              >
+                {copied ? 'Copied' : 'Copy public key'}
+              </button>
+            </div>
+            <p className="cell-sub">Test connection checks that this key is registered and approved on the API key.</p>
+          </>
+        ) : (
+          <p className={daysLeft > 0 ? 'warn-note' : 'error-note'}>
+            {daysLeft > 0
+              ? `Vaultody refuses API keys without a signing key from 1 January 2027 (${daysLeft} days). `
+              : 'Vaultody now refuses API keys without a signing key. '}
+            Generate an Ed25519 key with <span className="mono">openssl genpkey -algorithm ed25519 -out private.pem</span>, set VAULTODY_SIGNING_KEY_FILE (or VAULTODY_SIGNING_KEY) on the server, restart, then paste the public key shown here into the Dashboard.
+          </p>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 function IntegrationTab() {
   const { can } = useStaff();
   const edit = can('integrations.manage');
@@ -117,7 +165,13 @@ function IntegrationTab() {
   const { data, error, reload } = useQuery<Integration>('/admin/v1/integrations/vaultody', { as: 'staff', liveOn: ['integration.updated', 'custody.webhook'] });
   const [s, setS] = useState<CustodySettings | null>(null);
   const [saved, setSaved] = useState(false);
-  const [test, setTest] = useState<{ ok: boolean; message: string; vaultName?: string; vaults?: { id: string; name: string }[] } | null>(null);
+  const [test, setTest] = useState<{
+    ok: boolean;
+    message: string;
+    vaultName?: string;
+    vaults?: { id: string; name: string }[];
+    signing?: { ok: boolean; message: string; fingerprint: string | null; registered: { fingerprint: string; algorithm: string; status: string }[] };
+  } | null>(null);
   const [sync, setSync] = useState<{ found: number; missing: string[] } | null>(null);
   useEffect(() => {
     if (data && !s) setS(data.settings);
@@ -259,6 +313,20 @@ function IntegrationTab() {
                 {test.vaults?.length ? ` Vaults: ${test.vaults.map((v) => v.name).join(', ')}.` : ''}
               </p>
             )}
+            {test?.signing && test.signing.registered.length > 0 && (
+              <div className="summary-box">
+                <p className="field-label">Signing keys on this API key</p>
+                {test.signing.registered.map((k) => (
+                  <div key={k.fingerprint} className="kv-row">
+                    <span className="mono address-box__text">{k.fingerprint}</span>
+                    <span>
+                      <Pill tone={k.status === 'active' ? 'success' : 'warn'} size="xs">{k.status}</Pill>{' '}
+                      {k.fingerprint === test.signing!.fingerprint ? <Pill tone="info" size="xs">this server</Pill> : <Pill tone="danger" size="xs">not this server</Pill>}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
             {sync && (
               <p className={sync.missing.length ? 'warn-note' : 'ok-note'}>
                 Found {sync.found} assets.{sync.missing.length ? ` Not available: ${sync.missing.join(', ')}.` : ''}
@@ -267,6 +335,7 @@ function IntegrationTab() {
             <ErrorNote error={runTest.error ?? runSync.error} />
           </div>
         </Card>
+        {data && <SigningCard data={data} />}
         {data && (
           <Card head="bar" title="Webhooks" sub="Set these in the Vaultody dashboard" labelledBy="hooks">
             <div className="card__body">
