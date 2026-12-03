@@ -250,6 +250,46 @@ export async function adminCustodyRoutes(app: FastifyInstance) {
     };
   });
 
+  /**
+   * Swap exposure: swaps settle against the treasury, so each one leaves the
+   * platform longer in the coin it received and shorter in the coin it paid.
+   * Per asset: what customers hold, what the treasury holds, and the net swap
+   * flow, so staff can rebalance (buy or move coins) before a coin runs short.
+   */
+  app.get('/swaps/exposure', view, async () => {
+    const since7 = new Date(Date.now() - 7 * 24 * 3600_000);
+    const [balances, treasury, swaps] = await Promise.all([
+      prisma.balance.groupBy({ by: ['asset'], _sum: { amount: true } }),
+      prisma.treasuryAsset.findMany({ orderBy: { sortOrder: 'asc' } }),
+      prisma.swap.findMany({ where: { status: 'COMPLETED', executedAt: { gte: since7 } }, select: { fromAsset: true, toAsset: true, fromAmount: true, toAmount: true } }),
+    ]);
+    const flow: Record<string, number> = {};
+    for (const s of swaps) {
+      flow[s.fromAsset] = (flow[s.fromAsset] ?? 0) + Number(s.fromAmount);
+      flow[s.toAsset] = (flow[s.toAsset] ?? 0) - Number(s.toAmount);
+    }
+    const rows = treasury.map((t) => {
+      const a = assetInfo(t.asset);
+      const owed = Number(balances.find((b) => b.asset === t.asset)?._sum.amount ?? 0);
+      const held = Number(t.hot) + Number(t.cold);
+      const net7d = flow[t.asset] ?? 0;
+      const px = usdPrice(a.coin);
+      return {
+        asset: t.asset,
+        label: a.label,
+        customersHold: owed.toFixed(a.decimals),
+        treasuryHolds: held.toFixed(a.decimals),
+        hot: Number(t.hot).toFixed(a.decimals),
+        coverage: owed > 0 ? Number((held / owed).toFixed(3)) : null,
+        swapNet7d: net7d.toFixed(a.decimals),
+        swapNet7dUsd: (net7d * px).toFixed(2),
+        surplusUsd: ((held - owed) * px).toFixed(2),
+        short: held < owed,
+      };
+    });
+    return { assets: rows, priceSource: priceSource(), swaps7d: swaps.length };
+  });
+
   // ───────── Business profiles ─────────
 
   app.get('/business-profiles', view, async (req) => {

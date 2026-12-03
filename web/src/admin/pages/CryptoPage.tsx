@@ -557,6 +557,7 @@ function SwapsTab() {
           </div>
         </div>
       )}
+      <Exposure />
       <Card head="bar" title="Swaps" labelledBy="swaps" className="mt-20">
         <ErrorNote error={error} />
         <div className="table-wrap">
@@ -615,5 +616,59 @@ function SwapsTab() {
         </div>
       </Card>
     </>
+  );
+}
+
+interface ExposureRow {
+  asset: string;
+  label: string;
+  customersHold: string;
+  treasuryHolds: string;
+  hot: string;
+  coverage: number | null;
+  swapNet7d: string;
+  swapNet7dUsd: string;
+  surplusUsd: string;
+  short: boolean;
+}
+
+/** Where swaps have left the treasury long or short, so staff can rebalance in time. */
+function Exposure() {
+  const { data, error } = useQuery<{ assets: ExposureRow[]; swaps7d: number }>('/admin/v1/swaps/exposure', { as: 'staff', liveOn: ['swap.completed'] });
+  return (
+    <Card head="bar" title="Swap exposure" sub="Customer balances against treasury holdings, and the net swap flow over 7 days. Rebalance any coin that runs short." labelledBy="expo" className="mt-20">
+      <ErrorNote error={error} />
+      <div className="table-wrap">
+        <table className="table" style={{ minWidth: 820 }}>
+          <thead>
+            <tr>
+              <th scope="col">Asset</th>
+              <th scope="col" className="r">Customers hold</th>
+              <th scope="col" className="r">Treasury holds</th>
+              <th scope="col" className="r">Coverage</th>
+              <th scope="col" className="r">Swaps, 7 d</th>
+              <th scope="col" className="r">Surplus</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data?.assets.map((r) => (
+              <tr key={r.asset}>
+                <td>{r.label}</td>
+                <td className="r num">{num(r.customersHold)}</td>
+                <td className="r num">{num(r.treasuryHolds)}</td>
+                <td className={`r num ${r.short ? 'text-danger' : ''}`} style={{ fontWeight: 600 }}>
+                  {r.coverage === null ? '—' : `${Math.round(r.coverage * 100)}%`}
+                </td>
+                <td className="r num">
+                  {Number(r.swapNet7d) > 0 ? '+' : ''}
+                  {num(r.swapNet7d)} <span className="cell-sub">(${num(r.swapNet7dUsd)})</span>
+                </td>
+                <td className={`r num ${r.short ? 'text-danger' : ''}`}>${num(r.surplusUsd)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
   );
 }

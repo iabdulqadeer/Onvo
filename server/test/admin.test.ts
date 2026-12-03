@@ -222,3 +222,28 @@ describe('realtime', () => {
     staff.ws.close();
   });
 });
+
+describe('go-live tools', () => {
+  it('shows readiness problems, swap exposure and edits partner codes and blocked addresses', async () => {
+    const token = await loginStaff('admin@onvo.test');
+    const r = await api('GET', '/admin/v1/system/readiness', { token });
+    expect(r.status).toBe(200);
+    expect(r.body.problems.length).toBeGreaterThan(0);
+
+    const e = await api('GET', '/admin/v1/swaps/exposure', { token });
+    expect(e.status).toBe(200);
+    expect(e.body.assets.find((a: any) => a.asset === 'USDT_TRC20')).toHaveProperty('coverage');
+
+    const c = await api('PUT', '/admin/v1/partners/moonpay/asset-codes', { token, body: { codes: { USDT_TRC20: 'usdt_trx', BTC: '' } } });
+    expect(c.status).toBe(200);
+    expect(c.body.assetCodes.BTC).toBe('');
+    expect((await api('PUT', '/admin/v1/partners/moonpay/asset-codes', { token, body: { codes: { DOGE: 'doge' } } })).status).toBe(400);
+
+    const b = await api('PUT', '/admin/v1/blocked-addresses', { token, body: { entries: [{ address: 'TBlockedAddress000000000000000001', reason: 'Test list' }] } });
+    expect(b.status).toBe(200);
+    const comp = await api('GET', '/admin/v1/compliance', { token });
+    expect(comp.body.blockedAddresses).toHaveLength(1);
+    await api('PUT', '/admin/v1/blocked-addresses', { token, body: { entries: [] } });
+    await api('PUT', '/admin/v1/partners/moonpay/asset-codes', { token, body: { codes: {} } });
+  });
+});

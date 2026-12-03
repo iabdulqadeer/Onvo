@@ -1,0 +1,89 @@
+# Onvo on one server: Postgres, the API, and Caddy (web app + HTTPS).
+#
+#   cp .env.production.example .env.production   # fill in every value
+#   docker compose --env-file .env.production up -d --build
+#
+# See DEPLOY.md for the full walk-through.
+name: onvo
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: onvo
+      POSTGRES_USER: onvo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U onvo -d onvo"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  server:
+    build: ../server
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env.production
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://onvo:${POSTGRES_PASSWORD}@db:5432/onvo?schema=public
+      PUBLIC_API_URL: https://${DOMAIN}
+      PUBLIC_WEB_URL: https://${DOMAIN}
+      CORS_ORIGINS: https://${DOMAIN}
+    volumes:
+      # Vaultody request-signing key (private.pem); set VAULTODY_SIGNING_KEY_FILE=/run/keys/private.pem
+      - ./keys:/run/keys:ro
+
+  caddy:
+    build:
+      context: ../web
+      args:
+        VITE_API_URL: https://${DOMAIN}
+        VITE_BRAND_NAME: ${BRAND_NAME:-Onvo}
+        VITE_LEGAL_NOTICE: ${LEGAL_NOTICE:-}
+        VITE_TERMS_URL: ${TERMS_URL:-}
+        VITE_PRIVACY_URL: ${PRIVACY_URL:-}
+    restart: unless-stopped
+    depends_on:
+      - server
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+
+  # Nightly database dump, kept 14 days in ./backups. Copy them off the server too.
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./backups:/backups
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          f=/backups/onvo-$$(date -u +%Y%m%d-%H%M).sql.gz
+          pg_dump -h db -U onvo onvo | gzip > "$$f.tmp" && mv "$$f.tmp" "$$f" && echo "backup $$f"
+          find /backups -name 'onvo-*.sql.gz' -mtime +14 -delete
+          sleep 86400
+        done
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

@@ -216,16 +216,23 @@ Notes:
 
 ## Going to production
 
-- Set `NODE_ENV=production`, a strong `JWT_SECRET`, `CORS_ORIGINS` and
-  `DATABASE_URL`, and run `npm run db:deploy` (never the seed).
-- Replace each simulator with a real adapter: implement the interface in
-  `server/src/adapters/types.ts` and register it in
-  `server/src/adapters/index.ts`. The provider switches are `PARTNER_PROVIDER`,
-  `CHAIN_PROVIDER`, `KYC_PROVIDER`, `EMAIL_PROVIDER` and `SCREENING_PROVIDER`.
-  The server refuses to start with a provider name it has no adapter for.
-- Set the Vaultody keys (see above). In production without them, crypto wallets, deposits, withdrawals and swap stay off.
-- The dev-only routes (`/v1/dev/*`) and on-screen email codes are off in production.
-- Build the web app with `VITE_API_URL=https://api.example.com npm run build`, and
-  the mobile app with `--dart-define=API_URL=https://api.example.com`.
+Everything real customers need is built in: Transak, MoonPay and Ramp for
+buying and selling, Sumsub for identity checks, Vaultody for wallets, SMTP for
+email, and a blocklist for address screening. Switch them on with:
+
+```
+PARTNER_PROVIDER=live  CHAIN_PROVIDER=custody  KYC_PROVIDER=sumsub
+EMAIL_PROVIDER=smtp    SCREENING_PROVIDER=blocklist
+```
+
+With `NODE_ENV=production` the server refuses to start while any simulator,
+the console mailer or a required key is in use, prices come only from live
+feeds, and the seed refuses to run. The first admin is created with
+`npm run admin:create`.
+
+**[DEPLOY.md](DEPLOY.md)** walks through it all: the keys to get from each
+provider, one-command deployment on your own server (Docker Compose with
+automatic HTTPS and nightly backups), mobile store builds, and what is still
+open.
 
 More detail: [`server/README.md`](server/README.md), [`mobile/README.md`](mobile/README.md).
