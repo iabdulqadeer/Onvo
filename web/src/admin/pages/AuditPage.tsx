@@ -1,38 +1,62 @@
 import { useState } from 'react';
+import { download, request } from '../../api/client';
+import { dayTime } from '../../api/format';
+import { useAction, useFeedEvent, useQuery } from '../../api/hooks';
+import { useDebounced } from '../../api/useDebounced';
+import { Empty, ErrorNote, LiveBadge } from '../../components/states';
 import { ChoiceGroup } from '../../components/ui';
+import { useStaff } from '../staffAuth';
 
-type Category = 'orders' | 'wallet' | 'compliance' | 'config' | 'access';
-type Filter = 'all' | Category;
-
-const ENTRIES: { t: string; who: string; cat: Category; action: string; target: string; change: string; ip: string }[] = [
-  { t: 'Today 14:34', who: 'Lena Okafor', cat: 'orders', action: 'order.resolve', target: 'R-20412', change: 'Needs review → Crypto sent', ip: '203.0.113.24' },
-  { t: 'Today 14:12', who: 'Rita Banda', cat: 'wallet', action: 'withdrawal.approve', target: 'l.novak@example.com', change: '8,500.00 USDT approved', ip: '203.0.113.31' },
-  { t: 'Today 13:50', who: 'Ade Kumar', cat: 'compliance', action: 'user.freeze', target: 'm.dube@example.com', change: 'Active → Frozen', ip: '203.0.113.40' },
-  { t: 'Today 13:02', who: 'Lena Okafor', cat: 'config', action: 'partner.disable', target: 'Ramp', change: 'Routing on → off', ip: '203.0.113.24' },
-  { t: 'Today 11:45', who: 'Rita Banda', cat: 'config', action: 'fee.update', target: 'Germany · Card · Buy', change: '0.50% → 0.60%', ip: '203.0.113.31' },
-  { t: 'Today 09:01', who: 'Lena Okafor', cat: 'access', action: 'staff.login', target: 'Admin panel', change: '2FA passed', ip: '203.0.113.24' },
-  { t: 'Today 08:58', who: 'Unknown', cat: 'access', action: 'staff.login_failed', target: 'lena@[company].com', change: 'Wrong password', ip: '198.51.100.7' },
-  { t: 'Yesterday 17:20', who: 'Ade Kumar', cat: 'compliance', action: 'alert.clear', target: 'Alert A-1180', change: 'Open → Cleared', ip: '203.0.113.40' },
-  { t: 'Yesterday 16:05', who: 'Admin', cat: 'access', action: 'staff.invite', target: 'sam@[company].com', change: 'Role: Support', ip: '203.0.113.10' },
-];
+type Filter = 'all' | 'orders' | 'wallet' | 'compliance' | 'config' | 'access';
+interface Entry {
+  id: string;
+  at: string;
+  who: string;
+  category: Filter;
+  action: string;
+  target: string;
+  change: string;
+  ip: string;
+}
 
 export function AuditPage() {
+  const { can } = useStaff();
   const [filter, setFilter] = useState<Filter>('all');
-  const rows = ENTRIES.filter((r) => filter === 'all' || r.cat === filter);
+  const [q, setQ] = useState('');
+  const query = useDebounced(q);
+  const path = `/admin/v1/audit?category=${filter}${query ? `&q=${encodeURIComponent(query)}` : ''}`;
+  const { data, error, setData } = useQuery<{ entries: Entry[]; nextBefore: string | null }>(path, { as: 'staff' });
+  const [fresh, setFresh] = useState<Set<string>>(new Set());
+
+  // New entries stream in at the top.
+  useFeedEvent('staff', 'audit.created', (e: Entry) => {
+    if (query || (filter !== 'all' && e.category !== filter)) return;
+    setData((d) => d && (d.entries.some((x) => x.id === e.id) ? d : { ...d, entries: [e, ...d.entries] }));
+    setFresh((s) => new Set(s).add(e.id));
+  });
+  const more = useAction(async () => {
+    const r = await request<{ entries: Entry[]; nextBefore: string | null }>(`${path}&before=${data!.nextBefore}`, { as: 'staff' });
+    setData((d) => d && { entries: [...d.entries, ...r.entries], nextBefore: r.nextBefore });
+  });
+  const exp = useAction(() => download(`/admin/v1/audit.csv?category=${filter}${query ? `&q=${encodeURIComponent(query)}` : ''}`, 'audit-log.csv'));
 
   return (
     <>
       <div className="page-head">
         <h1 className="page-title">Audit log</h1>
+        <LiveBadge as="staff" />
         <label htmlFor="aq" className="sr-only">
           Search the log
         </label>
-        <input id="aq" className="page-search" style={{ flexBasis: 300 }} placeholder="Staff, order, user or IP" />
-        <button type="button" className="btn btn--secondary">
-          Export CSV
-        </button>
+        <input id="aq" className="page-search" style={{ flexBasis: 300 }} placeholder="Staff, order, user or IP" value={q} onChange={(e) => setQ(e.target.value)} />
+        {can('reports.export') && (
+          <button type="button" className="btn btn--secondary" disabled={exp.busy} onClick={() => void exp.run()}>
+            Export CSV
+          </button>
+        )}
       </div>
       <p className="page-desc">Every staff sign-in and change, kept read-only. Entries cannot be edited or deleted.</p>
+      <ErrorNote error={error ?? exp.error ?? more.error} />
 
       <section aria-label="Log entries" className="card mt-20">
         <div className="filter-bar">
@@ -64,10 +88,10 @@ export function AuditPage() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => (
-                <tr key={`${r.t}-${r.action}`}>
+              {data?.entries.map((r) => (
+                <tr key={r.id} className={fresh.has(r.id) ? 'flash' : undefined}>
                   <td className="num" style={{ color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
-                    {r.t}
+                    {dayTime(r.at)}
                   </td>
                   <td style={{ fontWeight: 500 }}>{r.who}</td>
                   <td>
@@ -75,12 +99,21 @@ export function AuditPage() {
                   </td>
                   <td>{r.target}</td>
                   <td style={{ color: 'var(--ink-2)' }}>{r.change}</td>
-                  <td className="mono muted">{r.ip}</td>
+                  <td className="mono muted">{r.ip || '—'}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+          {data && !data.entries.length && <Empty>No entries match.</Empty>}
         </div>
+        {data?.nextBefore && (
+          <div className="table-foot">
+            <span />
+            <button type="button" className="btn btn--secondary btn--sm" disabled={more.busy} onClick={() => void more.run()}>
+              Load older entries
+            </button>
+          </div>
+        )}
       </section>
     </>
   );

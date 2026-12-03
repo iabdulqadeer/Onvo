@@ -1,42 +1,64 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { request } from '../../api/client';
+import { ago, dayTime, num, short } from '../../api/format';
+import { useAction, useQuery } from '../../api/hooks';
+import type { Transfer } from '../../api/types';
+import { useNow } from '../../api/useDebounced';
+import { Empty, ErrorNote, Modal } from '../../components/states';
 import { Bar, Card, KvRow, Pill } from '../../components/ui';
+import { useStaff } from '../staffAuth';
 
-const ASSETS = [
-  { name: 'USDT (TRC20)', hot: '38,200.00', cold: '412,000.00', owed: '446,880.00', pct: '76%', note: '76% of 50,000', low: false },
-  { name: 'USDT (ERC20)', hot: '12,400.00', cold: '96,000.00', owed: '107,950.00', pct: '62%', note: '62% of 20,000', low: false },
-  { name: 'USDC (ERC20)', hot: '9,450.00', cold: '140,000.00', owed: '148,720.00', pct: '19%', note: 'Low: top up from cold', low: true },
-  { name: 'BTC', hot: '0.8400', cold: '11.2000', owed: '11.9810', pct: '56%', note: '56% of 1.5', low: false },
-];
+interface Asset {
+  asset: string;
+  label: string;
+  hot: string;
+  cold: string;
+  owed: string;
+  dailyLimit: string;
+  pct: number;
+  low: boolean;
+}
+interface Data {
+  assets: Asset[];
+  pending: Transfer[];
+  reconciliation: { ranAt: string; ranBy: string; results: { k: string; v: string; tone: string }[] } | null;
+  manualApprovalUsd: number;
+}
 
-const RECON = [
-  { k: 'Wallets vs ledger', v: 'Balanced', cls: 'text-success' },
-  { k: 'Partner reports vs orders', v: '1 gap', cls: 'text-warn' },
-  { k: 'Unmatched deposits', v: 'None', cls: 'text-success' },
-];
-
-const PENDING = [
-  { id: 'w1', user: 'l.novak@example.com', amount: '8,500.00 USDT', to: 'TBx2…Q9aZ', lowRisk: true, when: '12 min ago' },
-  { id: 'w2', user: 'm.dube@example.com', amount: '0.2500 BTC', to: 'bc1q…7mkd', lowRisk: false, when: '26 min ago' },
-  { id: 'w3', user: 'p.reyes@example.com', amount: '5,000.00 USDC', to: '0x91…c0F3', lowRisk: true, when: '41 min ago' },
-];
-
-type Decision = 'approved' | 'rejected';
+const RISK = { LOW: ['success', 'Low risk'], MEDIUM: ['warn', 'Medium risk'], HIGH: ['danger', 'High risk'] } as const;
 
 export function WalletPage() {
-  const [decided, setDecided] = useState<Record<string, Decision>>({});
+  const { can } = useStaff();
+  const now = useNow();
+  const { data, error, reload } = useQuery<Data>('/admin/v1/wallet', { as: 'staff', liveOn: ['transfer.updated', 'wallet.updated', 'stats.changed'] });
+  const [topUp, setTopUp] = useState(false);
+  const recon = useAction(async () => {
+    await request('/admin/v1/wallet/reconcile', { as: 'staff', body: {} });
+    await reload();
+  });
+  const decide = useAction(async (id: string, d: 'approve' | 'reject') => {
+    await request(`/admin/v1/withdrawals/${id}/${d}`, { as: 'staff', body: {} });
+    await reload();
+  });
+  const approve = can('withdrawals.approve');
 
   return (
     <>
       <div className="page-head">
         <h1 className="page-title">Wallet operations</h1>
-        <button type="button" className="btn btn--secondary">
-          Run reconciliation
-        </button>
-        <button type="button" className="btn btn--primary">
-          Request hot wallet top-up
-        </button>
+        {can('reports.export') && (
+          <button type="button" className="btn btn--secondary" disabled={recon.busy} onClick={() => void recon.run()}>
+            {recon.busy ? 'Reconciling…' : 'Run reconciliation'}
+          </button>
+        )}
+        {approve && (
+          <button type="button" className="btn btn--primary" onClick={() => setTopUp(true)}>
+            Request hot wallet top-up
+          </button>
+        )}
       </div>
+      <ErrorNote error={error ?? recon.error ?? decide.error} />
 
       <div className="split">
         <Card head="bar" title="Balances" labelledBy="bals" className="split__main">
@@ -52,20 +74,23 @@ export function WalletPage() {
                 </tr>
               </thead>
               <tbody>
-                {ASSETS.map((a) => (
-                  <tr key={a.name}>
-                    <td style={{ fontWeight: 600 }}>{a.name}</td>
-                    <td className="r num">{a.hot}</td>
-                    <td className="r num">{a.cold}</td>
-                    <td className="r num">{a.owed}</td>
-                    <td style={{ minWidth: 160 }}>
-                      <Bar pct={a.pct} low={a.low} />
-                      <span className={a.low ? 'text-warn' : 'text-muted'} style={{ display: 'block', marginTop: 4, fontSize: 12.5 }}>
-                        {a.note}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+                {data?.assets.map((a) => {
+                  const dp = a.asset === 'BTC' ? 4 : 2;
+                  return (
+                    <tr key={a.asset}>
+                      <td style={{ fontWeight: 600 }}>{a.label}</td>
+                      <td className="r num">{num(a.hot, dp)}</td>
+                      <td className="r num">{num(a.cold, dp)}</td>
+                      <td className="r num">{num(a.owed, dp)}</td>
+                      <td style={{ minWidth: 160 }}>
+                        <Bar pct={`${Math.min(100, a.pct)}%`} low={a.low} />
+                        <span className={a.low ? 'text-warn' : 'text-muted'} style={{ display: 'block', marginTop: 4, fontSize: 12.5 }}>
+                          {a.low ? 'Low: top up from cold' : `${a.pct}% of ${num(a.dailyLimit, a.asset === 'BTC' ? 1 : 0)}`}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -73,23 +98,20 @@ export function WalletPage() {
 
         <Card
           title="Last reconciliation"
-          sub="Today 06:00 · on-chain balances vs ledger, partner reports vs orders"
+          sub={data?.reconciliation ? `${dayTime(data.reconciliation.ranAt)} · ${data.reconciliation.ranBy} · on-chain balances vs ledger, partner reports vs orders` : 'Not run yet'}
           labelledBy="recon"
           className="split__side"
         >
-          {RECON.map((r) => (
-            <KvRow key={r.k} k={r.k} v={r.v} vClass={r.cls} />
+          {data?.reconciliation?.results.map((r) => (
+            <KvRow key={r.k} k={r.k} v={r.v} vClass={`text-${r.tone}`} />
           ))}
-          <a href="#" style={{ display: 'inline-block', marginTop: 8, padding: '6px 0', fontSize: 14, fontWeight: 600 }}>
-            Open report
-          </a>
         </Card>
       </div>
 
       <Card
         head="bar"
         title="Withdrawals waiting for approval"
-        sub="Above the manual approval amount. Approving signs and sends from the hot wallet."
+        sub={`Above ${data ? num(data.manualApprovalUsd, 0) : '…'} USD, medium-risk or held by screening. Approving signs and sends from the hot wallet.`}
         labelledBy="pending"
         className="mt-20"
       >
@@ -106,51 +128,93 @@ export function WalletPage() {
               </tr>
             </thead>
             <tbody>
-              {PENDING.map((w) => {
-                const d = decided[w.id];
-                return (
-                  <tr key={w.id}>
-                    <td>
-                      <Link to={`/admin/users/${w.user.split('@')[0]}`} className="strong">
-                        {w.user}
-                      </Link>
-                    </td>
-                    <td className="r num" style={{ fontWeight: 600 }}>
-                      {w.amount}
-                    </td>
-                    <td className="mono">{w.to}</td>
-                    <td>
-                      <Pill tone={w.lowRisk ? 'success' : 'warn'}>{w.lowRisk ? 'Low risk' : 'Medium risk'}</Pill>
-                    </td>
-                    <td className="muted">{w.when}</td>
-                    <td className="r" style={{ whiteSpace: 'nowrap' }}>
-                      {d ? (
-                        <span style={{ fontWeight: 600 }} className={d === 'approved' ? 'text-success' : 'text-danger'}>
-                          {d === 'approved' ? 'Approved · sending' : 'Rejected'}
-                        </span>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            className="btn btn--danger-text btn--sm"
-                            style={{ marginRight: 6 }}
-                            onClick={() => setDecided({ ...decided, [w.id]: 'rejected' })}
-                          >
-                            Reject
-                          </button>
-                          <button type="button" className="btn btn--primary btn--sm" onClick={() => setDecided({ ...decided, [w.id]: 'approved' })}>
-                            Approve
-                          </button>
-                        </>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
+              {data?.pending.map((w) => (
+                <tr key={w.id}>
+                  <td>
+                    <Link to={`/admin/users/${w.user!.email.split('@')[0]}`} className="strong">
+                      {w.user!.email}
+                    </Link>
+                  </td>
+                  <td className="r num" style={{ fontWeight: 600 }}>
+                    {num(w.amount, w.coin === 'BTC' ? 4 : 2)} {w.coin}
+                  </td>
+                  <td className="mono">{short(w.address)}</td>
+                  <td>
+                    <Pill tone={RISK[w.risk][0]}>{RISK[w.risk][1]}</Pill>
+                  </td>
+                  <td className="muted">{ago(w.createdAt, now)}</td>
+                  <td className="r" style={{ whiteSpace: 'nowrap' }}>
+                    {approve ? (
+                      <>
+                        <button type="button" className="btn btn--danger-text btn--sm" style={{ marginRight: 6 }} disabled={decide.busy} onClick={() => void decide.run(w.id, 'reject')}>
+                          Reject
+                        </button>
+                        <button type="button" className="btn btn--primary btn--sm" disabled={decide.busy} onClick={() => void decide.run(w.id, 'approve')}>
+                          Approve
+                        </button>
+                      </>
+                    ) : (
+                      <span className="muted">Finance approves</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
+          {data && !data.pending.length && <Empty>Nothing waiting. New requests appear here as they come in.</Empty>}
         </div>
       </Card>
+
+      {topUp && data && <TopUp assets={data.assets} onClose={() => setTopUp(false)} onSaved={reload} />}
     </>
+  );
+}
+
+function TopUp({ assets, onClose, onSaved }: { assets: Asset[]; onClose: () => void; onSaved: () => Promise<void> }) {
+  const low = assets.find((a) => a.low) ?? assets[0]!;
+  const [asset, setAsset] = useState(low.asset);
+  const a = assets.find((x) => x.asset === asset)!;
+  const [amount, setAmount] = useState(() => String(Math.max(0, Math.round(Number(low.dailyLimit) * 0.6 - Number(low.hot)))));
+  const save = useAction(async () => {
+    await request('/admin/v1/wallet/top-up', { as: 'staff', body: { asset, amount: Number(amount) } });
+    await onSaved();
+    onClose();
+  });
+  return (
+    <Modal
+      title="Top up the hot wallet"
+      onClose={onClose}
+      actions={
+        <>
+          <button type="button" className="btn btn--secondary btn--md" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn btn--primary btn--md" disabled={save.busy || !(Number(amount) > 0)} onClick={() => void save.run()}>
+            Move from cold storage
+          </button>
+        </>
+      }
+    >
+      <div className="form-grid">
+        <div>
+          <label htmlFor="tu-a" className="field-label">Asset</label>
+          <select id="tu-a" className="select" value={asset} onChange={(e) => setAsset(e.target.value)}>
+            {assets.map((x) => (
+              <option key={x.asset} value={x.asset}>
+                {x.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="tu-n" className="field-label">Amount</label>
+          <input id="tu-n" className="input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        </div>
+        <p className="muted" style={{ fontSize: 13 }}>
+          Hot {num(a.hot, 2)} · cold {num(a.cold, 2)} · daily limit {num(a.dailyLimit, 2)}
+        </p>
+      </div>
+      <ErrorNote error={save.error} />
+    </Modal>
   );
 }

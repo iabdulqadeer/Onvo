@@ -1,4 +1,6 @@
-import { NavLink, Outlet, Link } from 'react-router-dom';
+import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { LiveBadge } from '../components/states';
+import { useStaff } from './staffAuth';
 
 export const ADMIN_NAV = [
   { to: '/admin', label: 'Dashboard', end: true },
@@ -13,6 +15,12 @@ export const ADMIN_NAV = [
 ];
 
 export function AdminLayout() {
+  const { me, loading, signOut } = useStaff();
+  const navigate = useNavigate();
+  const location = useLocation();
+  if (loading) return null;
+  if (!me) return <Navigate to="/admin/login" replace state={{ from: location.pathname }} />;
+
   return (
     <div className="admin">
       <aside className="admin-side">
@@ -27,9 +35,22 @@ export function AdminLayout() {
           ))}
         </nav>
         <div className="admin-side__user">
-          Lena Okafor · Operations
+          {me.staff.name} · {me.staff.roleLabel}
           <br />
-          <Link to="/admin/login">Sign out</Link>
+          <button
+            type="button"
+            className="link-btn"
+            style={{ color: '#fff', padding: '8px 0', fontWeight: 600 }}
+            onClick={async () => {
+              await signOut();
+              navigate('/admin/login');
+            }}
+          >
+            Sign out
+          </button>
+          <div style={{ marginTop: 8 }}>
+            <LiveBadge as="staff" />
+          </div>
         </div>
       </aside>
       <div className="admin-main">

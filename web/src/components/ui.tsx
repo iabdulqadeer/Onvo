@@ -47,14 +47,30 @@ export function ChoiceGroup<T extends string>({
   );
 }
 
-/** Six single-digit boxes that advance focus as the user types. */
-export function OtpInput({ label, initial = [] }: { label: string; initial?: string[] }) {
+/** Six single-digit boxes that advance focus as the user types. Paste fills all boxes. */
+export function OtpInput({
+  label,
+  value,
+  onChange,
+  onComplete,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  onComplete?: (value: string) => void;
+}) {
   const refs = useRef<(HTMLInputElement | null)[]>([]);
+  const digits = Array.from({ length: 6 }, (_, i) => value[i] ?? '');
+  const set = (next: string) => {
+    const clean = next.replace(/\D/g, '').slice(0, 6);
+    onChange(clean);
+    if (clean.length === 6) onComplete?.(clean);
+  };
   return (
     <fieldset className="otp">
       <legend className="sr-only">{label}</legend>
       <div className="otp__grid">
-        {Array.from({ length: 6 }, (_, i) => (
+        {digits.map((d, i) => (
           <input
             key={i}
             ref={(el) => {
@@ -62,12 +78,22 @@ export function OtpInput({ label, initial = [] }: { label: string; initial?: str
             }}
             className="otp__digit"
             inputMode="numeric"
+            autoComplete={i === 0 ? 'one-time-code' : 'off'}
             maxLength={1}
             aria-label={`Digit ${i + 1}`}
-            defaultValue={initial[i] ?? ''}
-            autoFocus={i === initial.filter(Boolean).length}
+            value={d}
+            autoFocus={i === Math.min(value.length, 5) && i === 0}
+            onPaste={(e) => {
+              e.preventDefault();
+              set(e.clipboardData.getData('text'));
+              refs.current[Math.min(5, e.clipboardData.getData('text').replace(/\D/g, '').length)]?.focus();
+            }}
             onChange={(e) => {
-              if (e.target.value && i < 5) refs.current[i + 1]?.focus();
+              const ch = e.target.value.replace(/\D/g, '').slice(-1);
+              const arr = digits.slice();
+              arr[i] = ch;
+              set(arr.join(''));
+              if (ch && i < 5) refs.current[i + 1]?.focus();
             }}
             onKeyDown={(e) => {
               if (e.key === 'Backspace' && !e.currentTarget.value && i > 0) refs.current[i - 1]?.focus();

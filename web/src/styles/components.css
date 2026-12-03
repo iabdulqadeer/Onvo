@@ -391,3 +391,119 @@
   font-size: 12.5px;
   color: var(--muted);
 }
+
+/* ── App states (API-backed views) ── */
+.error-note {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.ok-note {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--success-bg);
+  color: var(--success-fg);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--subtle);
+  font-size: 14px;
+}
+.skeleton {
+  display: inline-block;
+  min-width: 48px;
+  height: 0.9em;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--fill) 0%, var(--fill-2) 50%, var(--fill) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.2s infinite linear;
+  vertical-align: middle;
+}
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--subtle);
+}
+.live__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--switch-off);
+}
+.live--on .live__dot {
+  background: #16a34a;
+  box-shadow: 0 0 0 3px rgb(22 163 74 / 0.18);
+}
+.flash {
+  animation: flash 1.6s ease-out;
+}
+@keyframes flash {
+  from {
+    background: var(--accent-soft);
+  }
+}
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(14 23 38 / 0.45);
+}
+.modal {
+  width: min(480px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  border-radius: 16px;
+  background: var(--surface);
+  padding: 22px;
+  box-shadow: 0 20px 50px rgb(14 23 38 / 0.25);
+}
+.modal__title {
+  font-size: 18px;
+  font-weight: 600;
+}
+.modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+.form-grid {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+.link-btn {
+  border: 0;
+  background: none;
+  padding: 8px 0;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+}
+.link-btn:disabled {
+  color: var(--subtle);
+  cursor: default;
+}
