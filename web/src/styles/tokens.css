@@ -1,0 +1,52 @@
+/* Design tokens shared by the customer web app and the admin panel. */
+:root {
+  --font-sans: Inter, system-ui, sans-serif;
+  --font-display: 'Space Grotesk', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  --ink: #0e1726;
+  --ink-2: #3a4354;
+  --muted: #4a5466;
+  --subtle: #5b6475;
+
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --line: #e3e6ec;
+  --line-soft: #eef0f4;
+  --field: #d5d9e1;
+  --fill: #eef0f4;
+  --fill-2: #e8ebf0;
+
+  --accent: #2b50e8;
+  --accent-hover: #1c3bc0;
+  --accent-soft: #f3f6ff;
+  --accent-line: #cfd9ff;
+
+  --nav-bg: #0e1726;
+  --nav-active: #1e2a3f;
+  --nav-text: #c9d1df;
+  --nav-muted: #b9c2d3;
+
+  --switch-off: #c2c8d3;
+  --danger-solid: #b42318;
+  --danger-line: #f3c4c4;
+  --low: #b7791f;
+
+  /* Status tones: background / foreground */
+  --success-bg: #e3f5ec;
+  --success-fg: #0b5d3b;
+  --info-bg: #e8edff;
+  --info-fg: #1c3bc0;
+  --neutral-bg: #eef0f4;
+  --neutral-fg: #3a4354;
+  --warn-bg: #fff1d6;
+  --warn-fg: #7a4b00;
+  --danger-bg: #fde7e7;
+  --danger-fg: #9b1c1c;
+  --purple-bg: #f1eafb;
+  --purple-fg: #5b2b99;
+
+  --notice-bg: #fff6e5;
+  --notice-line: #f2d18b;
+  --notice-fg: #5c3800;
+}
