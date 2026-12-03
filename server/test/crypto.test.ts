@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { prisma } from '../src/db.ts';
 import { simWebhookSecret } from '../src/integrations/simulator.ts';
 import { sign, v2Message, VaultodyClient } from '../src/integrations/vaultody/client.ts';
-import { keypairMessage, parseSigningKey } from '../src/integrations/vaultody/keypair.ts';
+import { challengeMessage, keypairMessage, parseSigningKey, proveChallenge } from '../src/integrations/vaultody/keypair.ts';
 import { VaultodyProvider } from '../src/integrations/vaultody/provider.ts';
 import { setSetting, DEFAULT_SETTINGS } from '../src/services/settings.ts';
 import { api, getApp, loginCustomer, loginStaff, totpFor, waitFor } from './helpers.ts';
@@ -85,6 +85,15 @@ describe('Vaultody key-pair signing', () => {
     expect(() => parseSigningKey(rsa.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString())).toThrow(/Ed25519 or ECDSA P-256/);
     expect(() => parseSigningKey(createPublicKey(ed.privateKey).export({ type: 'spki', format: 'pem' }).toString())).toThrow(/PRIVATE key/);
     expect(() => parseSigningKey('nonsense')).toThrow(/not a readable/);
+  });
+
+  it('answers the Dashboard challenge with the four-line proof', () => {
+    const key = parseSigningKey(pem('ed25519'));
+    const challenge = `vk-chal-${'ab'.repeat(32)}`;
+    const sig = proveChallenge(key, 'key_1', challenge);
+    expect(challengeMessage('key_1', key.fingerprint, challenge)).toBe(`vaultody-keypair-challenge-v1\nkey_1\n${key.fingerprint}\n${challenge}`);
+    expect(verify(null, Buffer.from(challengeMessage('key_1', key.fingerprint, challenge)), createPublicKey(key.privateKey), Buffer.from(sig, 'base64'))).toBe(true);
+    expect(() => proveChallenge(key, 'key_1', 'vk-chal-short')).toThrow(/64 hex/);
   });
 
   it('builds the ten-line string', () => {

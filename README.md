@@ -159,23 +159,38 @@ A disabled feature is hidden in the apps, and the API refuses it with
 From 1 January 2027 Vaultody refuses any API key without a signing key. The
 server signs every request with your private key as well as with HMAC.
 
-1. Generate a key pair on the server. Keep `private.pem` readable only by the
-   API process:
+Each step is one command, run on the API server from `server/`:
+
+1. **Generate the key.** The private key is written readable only by your
+   user. The command prints the public key and its fingerprint:
 
    ```bash
-   openssl genpkey -algorithm ed25519 -out private.pem
+   npm run vaultody:keys -- generate --out /etc/onvo/vaultody-signing.pem
    ```
 
-2. Set `VAULTODY_SIGNING_KEY_FILE=/path/to/private.pem` (or put the PEM text
-   in `VAULTODY_SIGNING_KEY`), then restart the API. If the key is unreadable,
-   or is not Ed25519 or P-256, the server refuses to start.
-3. *Admin → Crypto → Request signing* shows the public key and its
-   fingerprint. In the Vaultody Dashboard, open *Developers → API Keys*, then
-   the key, then *Request signing → Set up signing*. Paste the public key,
-   sign the one-time challenge with OpenSSL, and have an account owner approve
-   it in the Vaultody mobile app.
-4. Press **Test connection**. It lists the keys registered on the API key and
-   confirms that the server's key is there and active.
+   It refuses to overwrite an existing key file. Add `--algorithm p-256` for
+   an ECDSA key.
+2. **Point the API at it and restart.** Set
+   `VAULTODY_SIGNING_KEY_FILE=/etc/onvo/vaultody-signing.pem`, or put the PEM
+   text in `VAULTODY_SIGNING_KEY`. If the key can't be read, or is not Ed25519
+   or P-256, the server refuses to start.
+3. **Register the public key.** In the Vaultody Dashboard, open
+   *Developers → API Keys*, then the key, then
+   *Request signing → Set up signing*. Paste the public key from step 1. It is
+   also shown under *Admin → Crypto → Request signing*. Check that the
+   fingerprint matches. Then answer the one-time challenge, within 10 minutes:
+
+   ```bash
+   npm run vaultody:keys -- prove <apiKeyId> <vk-chal-...>
+   ```
+
+   Paste the line it prints and choose *Verify and send for approval*.
+4. **Approve.** A Vaultody account owner approves the update in the Vaultody
+   mobile app.
+5. **Check.** Run `npm run vaultody:keys -- check`, or press
+   **Test connection** in *Admin → Crypto*. It lists the keys on the API key,
+   confirms that the server's key is there and active, and sends one signed
+   request.
 
 Deploy the key before the owner approves it. Until approval, Vaultody ignores
 the extra headers, so requests keep working through the switch. To rotate,

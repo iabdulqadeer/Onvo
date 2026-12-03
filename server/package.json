@@ -13,6 +13,7 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:reset": "prisma migrate reset --force && tsx prisma/seed.ts",
     "totp": "tsx scripts/totp.ts",
+    "vaultody:keys": "tsx scripts/vaultody-keys.ts",
     "test": "vitest run",
     "postinstall": "prisma generate"
   },

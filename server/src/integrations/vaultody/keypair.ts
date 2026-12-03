@@ -78,5 +78,19 @@ export function keypairSign(key: SigningKey, message: string) {
   return sign(key.algorithm === 'ed25519' ? null : 'sha256', Buffer.from(message, 'utf8'), key.privateKey).toString('base64');
 }
 
+/**
+ * The Dashboard's proof of possession (Request signing → step 3): the four-line
+ * string, signed like a request, Base64 on one line.
+ */
+export function challengeMessage(apiKeyId: string, fingerprint: string, challenge: string) {
+  return ['vaultody-keypair-challenge-v1', apiKeyId, fingerprint, challenge].join('\n');
+}
+
+export function proveChallenge(key: SigningKey, apiKeyId: string, challenge: string) {
+  if (!/^vk-chal-[0-9a-f]{64}$/.test(challenge)) throw new Error('The challenge is "vk-chal-" followed by 64 hex characters, as the Dashboard shows it.');
+  if (!apiKeyId.trim()) throw new Error('Give the API key ID the Dashboard shows next to the challenge.');
+  return keypairSign(key, challengeMessage(apiKeyId.trim(), key.fingerprint, challenge));
+}
+
 /** The date from which Vaultody refuses API keys without a signing key. */
 export const KEYPAIR_REQUIRED_FROM = new Date('2027-01-01T00:00:00Z');
