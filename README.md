@@ -16,6 +16,14 @@ sit behind adapters in `server/src/adapters/`. This build ships with a
 without accounts or keys: partners take payment and send coins, deposits
 confirm on a fake chain, KYC approves, email codes are printed to the server log.
 
+## Screenshots
+
+Captured from the running app with the demo data, in [`docs/screenshots`](docs/screenshots):
+
+| Wallet | Swap | Admin dashboard |
+| --- | --- | --- |
+| ![Wallet](docs/screenshots/desktop-2-wallet.png) | ![Swap](docs/screenshots/desktop-3-swap.png) | ![Admin](docs/screenshots/desktop-4-admin-dashboard.png) |
+
 ## Run it locally
 
 You need Node 22+, PostgreSQL 16 and (for mobile) Flutter.
