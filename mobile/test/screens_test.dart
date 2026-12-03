@@ -103,6 +103,41 @@ void main() {
     expect(find.textContaining('1,240.50'), findsOneWidget);
     expect(find.text('987.90'), findsOneWidget);
   });
+
+  testWidgets('Wallet lists labelled wallets and switches to the business profile', (tester) async {
+    final fake = await pumpApp(tester, Routes.wallet);
+    expect(find.text('Everyday USDT'), findsOneWidget);
+    expect(find.text('Savings'), findsOneWidget);
+    await tester.tap(find.text('Mensah Trading Ltd').first);
+    await settle(tester);
+    expect(find.text('Supplier payments'), findsOneWidget);
+    expect(fake.requests.any((r) => r.headers['x-profile-id'] == 'pb1'), isTrue);
+  });
+
+  testWidgets('Creating a wallet posts the coin and label', (tester) async {
+    final fake = await pumpApp(tester, Routes.wallet);
+    await tester.tap(find.text('New wallet'));
+    await settle(tester);
+    await tester.enterText(find.byType(TextField).last, 'Gas money');
+    await tester.tap(find.text('Create wallet'));
+    await settle(tester);
+    final post = fake.requests.lastWhere((r) => r.method == 'POST' && r.url.path == '/v1/wallets');
+    expect(post.body, contains('Gas money'));
+    expect(post.body, contains('USDT_ERC20'));
+  });
+
+  testWidgets('Swap gets a rate and executes it', (tester) async {
+    final fake = await pumpApp(tester, Routes.swap);
+    await tester.enterText(find.byType(TextField).first, '50');
+    await settle(tester);
+    await tester.tap(find.text('Get rate'));
+    await settle(tester);
+    expect(find.text('0.00050556 BTC'), findsOneWidget);
+    await tester.tap(find.text('Confirm swap'));
+    await settle(tester);
+    expect(fake.requests.any((r) => r.url.path == '/v1/swap/sw1/execute'), isTrue);
+    expect(find.textContaining('Swapped 50 USDT'), findsOneWidget);
+  });
 }
 
 /// Loads the bundled fonts before any frame, so layout is measured with the

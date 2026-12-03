@@ -30,21 +30,33 @@ class Me {
 }
 
 /// Supported coin + network pairs, matching the API's asset codes.
+/// Native coins (BTC, ETH, TRX, BNB) use the coin alone as their code.
 class Asset {
   const Asset(this.coin, this.network);
   final String coin;
   final String network;
-  String get code => coin == 'BTC' ? 'BTC' : '${coin}_$network';
-  String get label => coin == 'BTC' ? 'BTC' : '$coin · $network';
-  int get decimals => coin == 'BTC' ? 5 : 2;
+
+  static const _native = {'BTC': 'BTC', 'ETH': 'ERC20', 'TRX': 'TRC20', 'BNB': 'BEP20'};
+
+  bool get native => _native[coin] == network;
+  String get code => native ? coin : '${coin}_$network';
+  String get label => coin == 'BTC' ? 'BTC' : native ? '$coin · ${_chainName[network]}' : '$coin · $network';
+  int get decimals => switch (coin) { 'BTC' || 'ETH' => 5, 'BNB' => 4, _ => 2 };
   static Asset parse(String code) {
-    if (code == 'BTC') return const Asset('BTC', 'BTC');
+    if (_native.containsKey(code)) return Asset(code, _native[code]!);
     final p = code.split('_');
-    return Asset(p[0], p[1]);
+    return Asset(p[0], p.length > 1 ? p[1] : p[0]);
   }
 
-  /// Network fee charged on a send, per the API's asset table.
-  double get networkFee => switch (network) { 'TRC20' => 1, 'ERC20' => 4.5, 'BEP20' => 0.3, _ => 0.00002 };
+  static const _chainName = {'ERC20': 'Ethereum', 'TRC20': 'Tron', 'BEP20': 'BNB Chain', 'BTC': 'Bitcoin'};
+
+  /// Network fee charged on a send, per the API's asset table (the estimate endpoint has the live figure).
+  double get networkFee => switch (code) {
+        'ETH' => 0.0008,
+        'TRX' => 1.1,
+        'BNB' => 0.0005,
+        _ => switch (network) { 'TRC20' => 1, 'ERC20' => 4.5, 'BEP20' => 0.3, _ => 0.00002 },
+      };
 }
 
 class Offer {
@@ -191,4 +203,78 @@ class Country {
         name = _s(j['name']),
         fiat = _s(j['fiat']);
   final String code, name, fiat;
+}
+
+class Profile {
+  Profile(this.json);
+  final Json json;
+  String get id => _s(json['id']);
+  bool get isBusiness => json['type'] == 'BUSINESS';
+  String get name => _s(json['name']);
+  String get businessName => _s(json['businessName']);
+  String get status => _s(json['status']);
+  bool get active => status == 'ACTIVE';
+  bool get inReview => status == 'PENDING_REVIEW';
+  String get reviewNote => _s(json['reviewNote']);
+  String get label => isBusiness ? (businessName.isEmpty ? name : businessName) : 'Personal';
+}
+
+class WalletInfo {
+  WalletInfo(this.json);
+  final Json json;
+  String get id => _s(json['id']);
+  String get asset => _s(json['asset']);
+  String get coin => _s(json['coin']);
+  String get network => _s(json['network']);
+  String get assetLabel => _s(json['assetLabel']);
+  String get name => _s(json['name']);
+  String get label => _s(json['label']);
+  String get address => _s(json['address']);
+  String get chainNetwork => _s(json['chainNetwork']);
+  bool get testnet => json['testnet'] == true;
+  String get balance => _s(json['balance']);
+  double get usd => _d(json['usd']);
+  double get value => _d(json['balance']);
+}
+
+class CreatableAsset {
+  CreatableAsset(Json j)
+      : asset = _s(j['asset']),
+        coin = _s(j['coin']),
+        network = _s(j['network']),
+        label = _s(j['label']),
+        name = _s(j['name']);
+  final String asset, coin, network, label, name;
+}
+
+class SwapQuote {
+  SwapQuote(this.json);
+  final Json json;
+  String get id => _s(json['id']);
+  String get fromAsset => _s(json['fromAsset']);
+  String get toAsset => _s(json['toAsset']);
+  String get fromCoin => _s(json['fromCoin']);
+  String get toCoin => _s(json['toCoin']);
+  String get fromAmount => _s(json['fromAmount']);
+  String get toAmount => _s(json['toAmount']);
+  String get feeAmount => _s(json['feeAmount']);
+  String get feePercent => _s(json['feePercent']);
+  double get usdValue => _d(json['usdValue']);
+  DateTime get expiresAt => _t(json['expiresAt']);
+  DateTime get at => _t(json['executedAt'] ?? json['createdAt']);
+}
+
+/// What the admin has switched on (from /v1/meta).
+class CryptoFeatures {
+  CryptoFeatures(Json? j) : json = j ?? const {};
+  final Json json;
+  Json get _f => (json['features'] as Map? ?? {}).cast<String, dynamic>();
+  bool _on(String k) => json.isEmpty || _f[k] != false;
+  bool get wallets => _on('wallets');
+  bool get deposits => _on('deposits');
+  bool get withdrawals => _on('withdrawals');
+  bool get swap => _on('swap');
+  bool get businessProfiles => _on('businessProfiles');
+  Json? asset(String code) => [for (final a in (json['assets'] as List? ?? [])) (a as Map).cast<String, dynamic>()].where((a) => a['code'] == code).firstOrNull;
+  bool assetOn(String code, String what) => asset(code)?[what] != false;
 }

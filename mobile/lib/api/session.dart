@@ -12,10 +12,14 @@ import 'token_store.dart';
 class Session extends ChangeNotifier {
   Session({required this.api, Realtime? realtime}) : realtime = realtime ?? Realtime(api) {
     api.onSignedOut = _signedOut;
-    _sub = this.realtime.on({'user.updated'}).listen((e) {
-      if (e.data is Map) {
+    _sub = this.realtime.on({'user.updated', 'profile.updated', 'features.updated'}).listen((e) {
+      if (e.type == 'user.updated' && e.data is Map) {
         me = Me((e.data as Map).cast());
         notifyListeners();
+      } else if (e.type == 'profile.updated') {
+        loadProfiles();
+      } else if (e.type == 'features.updated') {
+        loadFeatures();
       }
     });
   }
@@ -27,6 +31,36 @@ class Session extends ChangeNotifier {
   late final StreamSubscription<RealtimeEvent> _sub;
   Me? me;
   bool get signedIn => me != null;
+
+  /// Personal and (if any) business profile; the selected one scopes wallets, orders and swaps.
+  List<Profile> profiles = [];
+  String? get profileId => api.profileId;
+  Profile? get profile => profiles.where((p) => p.id == api.profileId).firstOrNull ?? profiles.where((p) => !p.isBusiness).firstOrNull;
+  CryptoFeatures features = CryptoFeatures(null);
+
+  void selectProfile(String id) {
+    final p = profiles.where((x) => x.id == id).firstOrNull;
+    if (p == null) return;
+    api.profileId = p.isBusiness ? p.id : null;
+    notifyListeners();
+  }
+
+  Future<void> loadProfiles() async {
+    if (!signedIn) return;
+    try {
+      final r = await api.get('/v1/profiles');
+      profiles = [for (final p in r['profiles'] as List) Profile((p as Map).cast())];
+      if (api.profileId != null && !profiles.any((p) => p.id == api.profileId)) api.profileId = null;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> loadFeatures() async {
+    try {
+      features = CryptoFeatures(((await api.get('/v1/meta', auth: false))['crypto'] as Map?)?.cast());
+      notifyListeners();
+    } catch (_) {}
+  }
 
   static Session of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<SessionScope>()!.notifier!;
   static Session read(BuildContext context) => context.getInheritedWidgetOfExactType<SessionScope>()!.notifier!;
@@ -52,13 +86,16 @@ class Session extends ChangeNotifier {
     final r = await api.get('/v1/me');
     me = Me((r['user'] as Map).cast());
     notifyListeners();
+    await Future.wait([loadProfiles(), loadFeatures()]);
   }
 
   Future<void> _adopt(Json r) async {
     await api.tokens.write(Tokens('${r['accessToken']}', '${r['refreshToken']}'));
     if (r['user'] is Map) me = Me((r['user'] as Map).cast());
+    api.profileId = null;
     realtime.restart();
     notifyListeners();
+    await Future.wait([loadProfiles(), loadFeatures()]);
   }
 
   /// Returns an MFA token when the account has 2FA on, else signs in.
@@ -97,6 +134,8 @@ class Session extends ChangeNotifier {
 
   void _signedOut() {
     me = null;
+    profiles = [];
+    api.profileId = null;
     realtime.restart();
     notifyListeners();
   }

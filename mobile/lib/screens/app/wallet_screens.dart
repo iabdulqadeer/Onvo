@@ -1,6 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../api/client.dart';
 import '../../api/format.dart';
@@ -16,12 +17,12 @@ import '../../widgets/buttons.dart';
 import '../../widgets/choices.dart';
 import '../../widgets/fields.dart';
 import '../../widgets/surfaces.dart';
-import 'trade_screens.dart' show Network, NetworkLabel;
+import 'crypto_screens.dart';
 
-const _walletEvents = {'balances.updated', 'order.updated', 'transfer.updated'};
+const _walletEvents = {'balances.updated', 'order.updated', 'transfer.updated', 'swap.completed'};
 
-String _markOf(String coin) => switch (coin) { 'USDT' => 'T', 'USDC' => 'U', _ => 'B' };
-String _coinName(String coin) => coin == 'BTC' ? 'Bitcoin' : coin;
+String _markOf(String coin) => coinMark(coin);
+String _coinName(String coin) => switch (coin) { 'BTC' => 'Bitcoin', 'ETH' => 'Ether', 'TRX' => 'Tron', 'BNB' => 'BNB', _ => coin };
 
 class WalletScreen extends StatelessWidget {
   const WalletScreen({super.key});
@@ -42,6 +43,9 @@ class WalletScreen extends StatelessWidget {
         events: _walletEvents,
         load: (api) => api.get('/v1/wallet'),
         builder: (context, w, reload) {
+          final session = Session.of(context);
+          final f = session.features;
+          final active = session.profile?.active ?? true;
           final balances = [for (final b in w['balances'] as List) Balance((b as Map).cast())];
           final held = balances.where((b) => b.value > 0).toList();
           final shown = held.isEmpty ? balances.where((b) => b.asset.code == 'USDT_TRC20' || b.asset.code == 'USDC_ERC20' || b.asset.code == 'BTC').toList() : held;
@@ -51,6 +55,9 @@ class WalletScreen extends StatelessWidget {
             child: ListView(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               children: [
+                const ProfileSwitcher(),
+                const ProfileNotice(),
+                const SizedBox(height: 12),
                 AppCard(
                   color: AppColors.ink,
                   borderColor: null,
@@ -58,7 +65,7 @@ class WalletScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Total balance', style: AppText.body(13, color: AppColors.onDarkMuted)),
+                      Text(session.profile?.isBusiness == true ? '${session.profile!.label} · total balance' : 'Total balance', style: AppText.body(13, color: AppColors.onDarkMuted)),
                       const SizedBox(height: 6),
                       Semantics(
                         liveRegion: true,
@@ -77,21 +84,32 @@ class WalletScreen extends StatelessWidget {
                           const SizedBox(width: 8),
                           _QuickAction(AppIcons.minus, 'Sell', () => Navigator.pushReplacementNamed(context, Routes.sell)),
                           const SizedBox(width: 8),
-                          _QuickAction(AppIcons.receive, 'Receive', () => Navigator.pushNamed(context, Routes.receive)),
-                          const SizedBox(width: 8),
-                          _QuickAction(AppIcons.send, 'Send', () => Navigator.pushNamed(context, Routes.send)),
+                          if (f.swap) ...[
+                            const SizedBox(width: 8),
+                            _QuickAction(AppIcons.arrowRight, 'Swap', () => Navigator.pushNamed(context, Routes.swap)),
+                          ],
+                          if (f.deposits && active) ...[
+                            const SizedBox(width: 8),
+                            _QuickAction(AppIcons.receive, 'Receive', () => Navigator.pushNamed(context, Routes.receive)),
+                          ],
+                          if (f.withdrawals && active) ...[
+                            const SizedBox(width: 8),
+                            _QuickAction(AppIcons.send, 'Send', () => Navigator.pushNamed(context, Routes.send)),
+                          ],
                         ],
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(height: 12),
+                const WalletsCard(),
+                if (f.wallets) const SizedBox(height: 12),
                 AppCard(
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Semantics(header: true, child: Text('Assets', style: AppText.body(13, weight: FontWeight.w600, color: AppColors.muted))),
+                      Semantics(header: true, child: Text('Balances', style: AppText.body(13, weight: FontWeight.w600, color: AppColors.muted))),
                       const SizedBox(height: 2),
                       for (final a in shown) ...[
                         const RowDivider(),
@@ -230,19 +248,22 @@ class ActivityScreen extends StatefulWidget {
 }
 
 class _ActivityScreenState extends State<ActivityScreen> {
-  static const _filters = ['All', 'Buys', 'Sells', 'Transfers'];
   int _filter = 0;
 
   @override
   Widget build(BuildContext context) {
-    final f = _filters[_filter].toLowerCase();
+    final filters = ['All', 'Buys', 'Sells', 'Transfers', if (Session.of(context).features.swap) 'Swaps'];
+    if (_filter >= filters.length) _filter = 0;
+    final f = filters[_filter].toLowerCase();
     return AppScreen(
       header: const AppHeader.title('Activity'),
       tab: AppTab.activity,
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
         children: [
-          FilterChips(labels: _filters, selected: _filter, onSelected: (i) => setState(() => _filter = i)),
+          const ProfileSwitcher(),
+          const SizedBox(height: 10),
+          FilterChips(labels: filters, selected: _filter, onSelected: (i) => setState(() => _filter = i)),
           const SizedBox(height: 12),
           LiveQuery<List<ActivityItem>>(
             key: ValueKey(f),
@@ -281,6 +302,7 @@ class _ActivityRow extends StatelessWidget {
     final icon = switch (r.kind) {
       'buy' => AppIcons.plus,
       'sell' => AppIcons.minus,
+      'swap' => AppIcons.arrowRight,
       _ => r.direction == 'in' ? AppIcons.receive : AppIcons.send,
     };
     return InkWell(
@@ -336,135 +358,97 @@ class ReceiveScreen extends StatefulWidget {
 }
 
 class _ReceiveScreenState extends State<ReceiveScreen> {
-  String _coin = 'USDT';
-  Network _net = Network.trc20;
-  bool _copied = false;
-
-  String get _network => _coin == 'BTC' ? 'BTC' : _net.label;
-
-  Future<void> _pickCoin() async {
-    final c = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: AppColors.surface,
-      builder: (c) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final coin in ['USDT', 'USDC', 'BTC'])
-              ListTile(leading: MarkCircle(_markOf(coin), size: 30, fontSize: 12), title: Text(coin), onTap: () => Navigator.pop(c, coin)),
-          ],
-        ),
-      ),
-    );
-    if (c != null) {
-      setState(() {
-        _coin = c;
-        _copied = false;
-      });
-    }
-  }
+  String? _id;
 
   @override
   Widget build(BuildContext context) {
-    final me = Session.of(context).me;
+    final s = Session.of(context);
+    final me = s.me;
     return AppScreen(
       header: const AppHeader.title('Receive', back: true),
       showTabBar: false,
-      body: ListView(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-        children: [
-          Material(
-            color: AppColors.surface,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: AppColors.field)),
-            child: InkWell(
-              onTap: _pickCoin,
-              borderRadius: BorderRadius.circular(12),
-              child: SizedBox(
-                height: 52,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: Row(
+      body: me != null && !me.kycVerified
+          ? ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              children: [
+                AppCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      MarkCircle(_markOf(_coin), size: 30, fontSize: 12),
-                      const SizedBox(width: 12),
-                      Expanded(child: Text(_coin, style: AppText.body(15, weight: FontWeight.w600))),
-                      const AppIcon(AppIcons.chevronDown, size: 16, strokeWidth: 2.4, color: AppColors.muted),
+                      Text('Verify your identity to receive coins in the wallet.', style: AppText.body(15, height: 1.5)),
+                      const SizedBox(height: 12),
+                      AppButton(label: 'Verify identity', height: 46, fontSize: 15, onPressed: () => Navigator.pushNamed(context, Routes.identity, arguments: 'account')),
                     ],
                   ),
                 ),
-              ),
-            ),
-          ),
-          if (_coin != 'BTC') ...[
-            const SizedBox(height: 14),
-            OptionRow(
-              options: Network.values,
-              value: _net,
-              height: 44,
-              labelOf: (n) => n.label,
-              onChanged: (n) => setState(() {
-                _net = n;
-                _copied = false;
-              }),
-            ),
-          ],
-          const SizedBox(height: 14),
-          if (me != null && !me.kycVerified)
-            AppCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Verify your identity to receive coins in the wallet.', style: AppText.body(15, height: 1.5)),
-                  const SizedBox(height: 12),
-                  AppButton(label: 'Verify identity', height: 46, fontSize: 15, onPressed: () => Navigator.pushNamed(context, Routes.identity, arguments: 'account')),
-                ],
-              ),
+              ],
             )
-          else
-            LiveQuery<String>(
-              key: ValueKey(_network),
-              load: (api) async => '${(await api.get('/v1/wallet/deposit-address?network=$_network'))['address']}',
-              builder: (context, address, _) => AppCard(
-                padding: const EdgeInsets.all(20),
-                child: Column(
+          : LiveQuery<Json>(
+              events: walletListEvents,
+              load: (api) => api.get('/v1/wallets'),
+              builder: (context, data, reload) {
+                final wallets = [for (final w in data['wallets'] as List) WalletInfo((w as Map).cast())].where((w) => s.features.assetOn(w.asset, 'deposits')).toList();
+                final creatable = [for (final c in data['creatable'] as List) CreatableAsset((c as Map).cast())];
+                final w = wallets.where((x) => x.id == _id).firstOrNull ?? wallets.firstOrNull;
+                return ListView(
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                   children: [
-                    Container(
-                      width: 184,
-                      height: 184,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(border: Border.all(color: AppColors.line), borderRadius: BorderRadius.circular(12)),
-                      child: Semantics(
-                        label: 'QR code of your deposit address',
-                        child: QrImageView(data: address, size: 160, padding: EdgeInsets.zero),
+                    const ProfileSwitcher(),
+                    const ProfileNotice(),
+                    const SizedBox(height: 12),
+                    if (wallets.isNotEmpty) ...[
+                      Text('Wallet', style: AppText.label),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final x in wallets) ChoiceChip(label: Text('${x.label} · ${x.assetLabel}'), selected: x.id == w?.id, onSelected: (_) => setState(() => _id = x.id)),
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text('Your $_coin address on $_network', style: AppText.caption),
-                    const SizedBox(height: 6),
-                    SelectableText(address, textAlign: TextAlign.center, style: AppText.mono(14, height: 1.5)),
-                    const SizedBox(height: 14),
-                    AppButton(
-                      label: _copied ? 'Copied' : 'Copy address',
-                      icon: AppIcons.copy,
-                      height: 46,
-                      fontSize: 15,
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(text: address));
-                        setState(() => _copied = true);
-                      },
-                    ),
+                      const SizedBox(height: 14),
+                    ],
+                    if (w != null)
+                      AppCard(padding: const EdgeInsets.all(20), child: AddressPanel(w))
+                    else
+                      AppCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Create a wallet first: each wallet has its own address.', style: AppText.body(15, height: 1.5)),
+                            const SizedBox(height: 12),
+                            if (creatable.isNotEmpty && (s.profile?.active ?? false))
+                              AppButton(
+                                label: 'New wallet',
+                                height: 46,
+                                fontSize: 15,
+                                onPressed: () async {
+                                  final nw = await showCreateWalletSheet(context, creatable);
+                                  if (nw != null) {
+                                    setState(() => _id = nw.id);
+                                    await reload();
+                                  }
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                    if (w != null && creatable.isNotEmpty && (s.profile?.active ?? false)) ...[
+                      const SizedBox(height: 12),
+                      Center(
+                        child: LinkText('Another coin or network? New wallet', size: 14, onTap: () async {
+                          final nw = await showCreateWalletSheet(context, creatable);
+                          if (nw != null) {
+                            setState(() => _id = nw.id);
+                            await reload();
+                          }
+                        }),
+                      ),
+                    ],
                   ],
-                ),
-              ),
+                );
+              },
             ),
-          const SizedBox(height: 14),
-          NoteText(
-            warning: true,
-            icon: AppIcons.warning,
-            text: 'Send only $_coin on $_network to this address. Other coins or networks can be lost for good.',
-          ),
-        ],
-      ),
     );
   }
 }
@@ -483,6 +467,9 @@ class _SendScreenState extends State<SendScreen> with Busy {
   Asset? _asset;
   String? _picked;
   bool _loaded = false;
+  Json? _estimate;
+  Timer? _estTimer;
+  int _estSeq = 0;
 
   double get _value => double.tryParse(_amount.text) ?? 0;
   Balance? get _balance => _balances.where((b) => b.asset.code == _asset?.code).firstOrNull;
@@ -502,8 +489,11 @@ class _SendScreenState extends State<SendScreen> with Busy {
     await run(() async {
       final r = await Future.wait([api.get('/v1/wallet'), api.get('/v1/address-book')]);
       setState(() {
-        _balances = [for (final b in r[0]['balances'] as List) Balance((b as Map).cast())].where((b) => b.value > 0).toList();
+        final f = Session.read(context).features;
+        _balances = [for (final b in r[0]['balances'] as List) Balance((b as Map).cast())].where((b) => b.value > 0 && f.assetOn(b.asset.code, 'withdrawals')).toList();
         _book = [for (final e in r[1]['entries'] as List) AddressEntry((e as Map).cast())];
+        final arg = ModalRoute.of(context)?.settings.arguments;
+        if (_asset == null && arg is String) _asset = _balances.where((b) => b.asset.code == arg).firstOrNull?.asset;
         _asset ??= _balances.firstOrNull?.asset;
         _picked ??= _entries.where((e) => !e.locked).firstOrNull?.id;
       });
@@ -512,8 +502,23 @@ class _SendScreenState extends State<SendScreen> with Busy {
 
   @override
   void dispose() {
+    _estTimer?.cancel();
     _amount.dispose();
     super.dispose();
+  }
+
+  /// Asks the API what this send costs (fee, and whether it goes to another Onvo wallet for free).
+  void _reestimate() {
+    _estTimer?.cancel();
+    setState(() => _estimate = null);
+    if (_asset == null || _picked == null || _value <= 0) return;
+    final n = ++_estSeq;
+    _estTimer = Timer(const Duration(milliseconds: 350), () async {
+      try {
+        final r = await Session.read(context).api.post('/v1/withdrawals/estimate', {'asset': _asset!.code, 'addressBookId': _picked, 'amount': _value});
+        if (mounted && n == _estSeq) setState(() => _estimate = (r['estimate'] as Map).cast());
+      } catch (_) {}
+    });
   }
 
   Future<void> _addAddress() async {
@@ -545,9 +550,14 @@ class _SendScreenState extends State<SendScreen> with Busy {
     final api = Session.read(context).api;
     final r = await run(() => api.post('/v1/transfers', {'asset': _asset!.code, 'addressBookId': _picked, 'amount': _value, 'code': code}));
     if (r == null || !mounted) return;
-    final status = '${(r['transfer'] as Map)['status']}';
+    final t = (r['transfer'] as Map);
+    final status = '${t['status']}';
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(status == 'PROCESSING' ? 'Sending. Follow it in Activity.' : 'Sent for a short check. We will update Activity when it goes out.'),
+      content: Text(t['internal'] == true
+          ? 'Done. The coins arrived in the other Onvo wallet with no network fee.'
+          : status == 'PROCESSING' || status == 'SENT' || status == 'COMPLETED'
+              ? 'Sending. Follow it in Activity.'
+              : 'Sent for a short check. We will update Activity when it goes out.'),
     ));
     Navigator.pop(context);
   }
@@ -555,10 +565,12 @@ class _SendScreenState extends State<SendScreen> with Busy {
   @override
   Widget build(BuildContext context) {
     final a = _asset;
-    final fee = a?.networkFee ?? 0;
+    final est = _estimate;
+    final internal = est?['internal'] == true;
+    final fee = est != null ? double.tryParse('${est['fee']}') ?? 0 : Session.of(context).features.asset(a?.code ?? '') != null ? double.tryParse('${Session.of(context).features.asset(a!.code)!['withdrawalFee']}') ?? a.networkFee : (a?.networkFee ?? 0);
     final max = ((_balance?.value ?? 0) - fee).clamp(0, double.infinity).toDouble();
     final selected = _entries.where((e) => e.id == _picked).firstOrNull;
-    final ok = a != null && selected != null && !selected.locked && _value > 0 && _value <= max;
+    final ok = a != null && selected != null && !selected.locked && _value > 0 && (est != null ? est['enough'] == true : _value <= max);
     return AppScreen(
       header: AppHeader.title(a == null ? 'Send' : 'Send ${a.coin}', back: true, trailing: a == null ? null : HeaderTag(a.network)),
       showTabBar: false,
@@ -577,10 +589,13 @@ class _SendScreenState extends State<SendScreen> with Busy {
                         ChoiceChip(
                           label: Text(b.asset.label),
                           selected: b.asset.code == a?.code,
-                          onSelected: (_) => setState(() {
-                            _asset = b.asset;
-                            _picked = _entries.where((e) => !e.locked).firstOrNull?.id;
-                          }),
+                          onSelected: (_) {
+                            setState(() {
+                              _asset = b.asset;
+                              _picked = _entries.where((e) => !e.locked).firstOrNull?.id;
+                            });
+                            _reestimate();
+                          },
                         ),
                     ],
                   ),
@@ -610,7 +625,10 @@ class _SendScreenState extends State<SendScreen> with Busy {
                     selected: _picked == e.id,
                     locked: e.locked,
                     minHeight: 58,
-                    onTap: () => setState(() => _picked = e.id),
+                    onTap: () {
+                      setState(() => _picked = e.id);
+                      _reestimate();
+                    },
                   ),
                   const SizedBox(height: 8),
                 ],
@@ -631,7 +649,10 @@ class _SendScreenState extends State<SendScreen> with Busy {
                             children: [
                               Text('Available ${_balance?.amount ?? '0'} · ', style: AppText.body(13, color: AppColors.muted)),
                               GestureDetector(
-                                onTap: () => setState(() => _amount.text = max.toStringAsFixed(a?.decimals ?? 2)),
+                                onTap: () {
+                                  _amount.text = max.toStringAsFixed(a?.decimals ?? 2);
+                                  _reestimate();
+                                },
                                 child: Text('Max', style: AppText.body(13, weight: FontWeight.w600, color: AppColors.accent)),
                               ),
                             ],
@@ -646,7 +667,7 @@ class _SendScreenState extends State<SendScreen> with Busy {
                               label: 'Amount',
                               child: TextField(
                                 controller: _amount,
-                                onChanged: (_) => setState(() {}),
+                                onChanged: (_) => _reestimate(),
                                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                 inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.]'))],
                                 style: AppText.display(36),
@@ -666,10 +687,18 @@ class _SendScreenState extends State<SendScreen> with Busy {
                       const SizedBox(height: 12),
                       const RowDivider(),
                       const SizedBox(height: 12),
-                      _FeeRow('Network fee', '$fee ${a?.coin ?? ''}'),
+                      _FeeRow('Fee', internal ? 'Free (Onvo wallet)' : '${fee.toStringAsFixed(a?.decimals ?? 2)} ${a?.coin ?? ''}'),
+                      if (est != null) ...[
+                        const SizedBox(height: 6),
+                        _FeeRow('Total from your wallet', '${est['total']} ${a?.coin ?? ''}'),
+                      ],
                       const SizedBox(height: 6),
                       _FeeRow('They receive', '${money(_value, a?.decimals ?? 2)} ${a?.coin ?? ''}', bold: true),
-                      if (_value > max && _value > 0) ...[
+                      if (est?['warning'] != null) ...[
+                        const SizedBox(height: 8),
+                        Text('${est!['warning']}', style: AppText.body(13, color: AppColors.warnFg)),
+                      ],
+                      if ((est != null ? est['enough'] != true : _value > max) && _value > 0) ...[
                         const SizedBox(height: 8),
                         Text('More than you can send after the network fee.', style: AppText.body(13, color: AppColors.dangerFg)),
                       ],

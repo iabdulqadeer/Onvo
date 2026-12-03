@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'api/session.dart';
 import 'routes.dart';
+import 'screens/app/crypto_screens.dart';
 import 'screens/app/trade_screens.dart';
 import 'screens/app/wallet_screens.dart';
 import 'screens/auth/sign_in_screens.dart';
@@ -59,6 +60,9 @@ class OnvoApp extends StatefulWidget {
     Routes.receive: (_) => const ReceiveScreen(),
     Routes.send: (_) => const SendScreen(),
     Routes.account: (_) => const AccountScreen(),
+    Routes.walletDetail: (_) => const WalletDetailScreen(),
+    Routes.swap: (_) => const SwapScreen(),
+    Routes.business: (_) => const BusinessScreen(),
   };
 
   @override

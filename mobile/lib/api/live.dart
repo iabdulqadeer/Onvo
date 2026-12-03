@@ -29,12 +29,25 @@ class _LiveQueryState<T> extends State<LiveQuery<T>> {
   StreamSubscription<dynamic>? _sub;
   Timer? _debounce;
   int _seq = 0;
+  Session? _session;
+  String? _profileId;
+
+  // Customer data belongs to the selected profile: reload when it changes.
+  void _onSession() {
+    final id = _session?.profileId;
+    if (id != _profileId) {
+      _profileId = id;
+      reload();
+    }
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_sub == null) {
       final s = Session.read(context);
+      _session = s..addListener(_onSession);
+      _profileId = s.profileId;
       _sub = s.realtime.on({...widget.events, if (widget.events.isNotEmpty) 'connected'}).listen((_) {
         _debounce?.cancel();
         _debounce = Timer(const Duration(milliseconds: 250), reload);
@@ -71,6 +84,7 @@ class _LiveQueryState<T> extends State<LiveQuery<T>> {
 
   @override
   void dispose() {
+    _session?.removeListener(_onSession);
     _sub?.cancel();
     _debounce?.cancel();
     super.dispose();

@@ -37,6 +37,9 @@ class ApiClient {
   final http.Client _http;
   Future<bool>? _refreshing;
 
+  /// The selected profile (personal when null), sent as x-profile-id.
+  String? profileId;
+
   /// Called when the session ends (refresh failed or sign-out).
   void Function()? onSignedOut;
 
@@ -55,6 +58,7 @@ class ApiClient {
       req.body = jsonEncode(body);
     }
     if (t != null) req.headers['authorization'] = 'Bearer ${t.accessToken}';
+    if (t != null && profileId != null) req.headers['x-profile-id'] = profileId!;
     final res = await http.Response.fromStream(await _http.send(req).timeout(const Duration(seconds: 20)));
 
     if (res.statusCode == 401 && t != null && !retried && await _refresh()) {

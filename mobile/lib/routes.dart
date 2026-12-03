@@ -21,4 +21,7 @@ abstract final class Routes {
   static const receive = '/receive';
   static const send = '/send';
   static const account = '/account';
+  static const walletDetail = '/wallet-detail';
+  static const swap = '/swap';
+  static const business = '/business';
 }
