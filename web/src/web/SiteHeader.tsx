@@ -1,8 +1,10 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { profileLabel, useProfiles } from './profiles';
 import { useUser } from './userAuth';
 
 export function SiteHeader() {
   const { me, signOut } = useUser();
+  const { meta, current } = useProfiles();
   const navigate = useNavigate();
   const loc = useLocation();
   const sell = loc.pathname === '/' && new URLSearchParams(loc.search).get('mode') === 'sell';
@@ -23,13 +25,18 @@ export function SiteHeader() {
           <Link to="/wallet" aria-current={cur(loc.pathname.startsWith('/wallet') || loc.pathname.startsWith('/orders'))}>
             Wallet
           </Link>
+          {me && meta?.crypto.features.swap && (
+            <Link to="/swap" aria-current={cur(loc.pathname.startsWith('/swap'))}>
+              Swap
+            </Link>
+          )}
           <a href="/#how">Help</a>
         </nav>
         <div className="site-header__actions">
           {me ? (
             <>
               <span className="site-header__signin site-header__name" style={{ fontWeight: 500 }}>
-                {me.name || me.email}
+                {current?.type === 'BUSINESS' ? profileLabel(current) : me.name || me.email}
               </span>
               <button
                 type="button"

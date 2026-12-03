@@ -1,11 +1,14 @@
 import { createBrowserRouter, Outlet } from 'react-router-dom';
 import { HomePage } from './web/HomePage';
 import { UserProvider } from './web/userAuth';
+import { ProfileProvider } from './web/profiles';
 import { RequireUser } from './web/RequireUser';
 import { OffersPage } from './web/pages/OffersPage';
 import { OrderPage } from './web/pages/OrderPage';
 import { ForgotPage, SignInPage, SignUpPage } from './web/pages/AuthPages';
 import { WalletPage as CustomerWalletPage } from './web/pages/WalletPage';
+import { WalletDetailPage } from './web/pages/WalletDetailPage';
+import { SwapPage } from './web/pages/SwapPage';
 import { StaffProvider } from './admin/staffAuth';
 import { AdminLayout } from './admin/AdminLayout';
 import { AdminLoginPage, AdminTwoFactorPage } from './admin/pages/AdminSignIn';
@@ -18,13 +21,17 @@ import { UserDetailPage } from './admin/pages/UserDetailPage';
 import { PartnersPage } from './admin/pages/PartnersPage';
 import { FeesPage } from './admin/pages/FeesPage';
 import { WalletPage } from './admin/pages/WalletPage';
+import { CryptoPage } from './admin/pages/CryptoPage';
+import { BusinessPage } from './admin/pages/BusinessPage';
 import { CompliancePage } from './admin/pages/CompliancePage';
 import { StaffPage } from './admin/pages/StaffPage';
 import { AuditPage } from './admin/pages/AuditPage';
 
 const Customer = () => (
   <UserProvider>
-    <Outlet />
+    <ProfileProvider>
+      <Outlet />
+    </ProfileProvider>
   </UserProvider>
 );
 const Staff = () => (
@@ -44,6 +51,8 @@ export const router = createBrowserRouter([
       { path: '/offers', element: <RequireUser><OffersPage /></RequireUser> },
       { path: '/orders/:orderId', element: <RequireUser><OrderPage /></RequireUser> },
       { path: '/wallet', element: <RequireUser><CustomerWalletPage /></RequireUser> },
+      { path: '/wallets/:walletId', element: <RequireUser><WalletDetailPage /></RequireUser> },
+      { path: '/swap', element: <RequireUser><SwapPage /></RequireUser> },
     ],
   },
   {
@@ -64,6 +73,8 @@ export const router = createBrowserRouter([
           { path: 'partners', element: <PartnersPage /> },
           { path: 'fees', element: <FeesPage /> },
           { path: 'wallet', element: <WalletPage /> },
+          { path: 'crypto', element: <CryptoPage /> },
+          { path: 'business', element: <BusinessPage /> },
           { path: 'compliance', element: <CompliancePage /> },
           { path: 'staff', element: <StaffPage /> },
           { path: 'audit', element: <AuditPage /> },

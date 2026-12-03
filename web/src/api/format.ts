@@ -103,3 +103,11 @@ export const KYC_TONE: Record<string, Tone> = {
 
 export const initials = (name: string, email = '') =>
   (name.trim() ? name.trim().split(/\s+/).map((p) => p[0]).slice(0, 2).join('') : email.slice(0, 2)).toUpperCase();
+
+/** A crypto amount string with thousands separators, keeping its decimals ("13500.00" → "13,500.00"). */
+export function amt(s: string | number) {
+  const [i = '0', d] = String(s).split('.');
+  const neg = i.startsWith('-');
+  const int = Number(i.replace('-', '')).toLocaleString('en-US');
+  return `${neg ? '−' : ''}${int}${d ? `.${d}` : ''}`;
+}

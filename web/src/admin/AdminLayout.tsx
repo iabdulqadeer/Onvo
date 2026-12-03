@@ -10,6 +10,8 @@ export const ADMIN_NAV = [
   { to: '/admin/partners', label: 'Partners and routing' },
   { to: '/admin/fees', label: 'Fees' },
   { to: '/admin/wallet', label: 'Wallet operations' },
+  { to: '/admin/crypto', label: 'Crypto' },
+  { to: '/admin/business', label: 'Business profiles' },
   { to: '/admin/compliance', label: 'Compliance' },
   { to: '/admin/staff', label: 'Staff and roles' },
   { to: '/admin/audit', label: 'Audit log' },

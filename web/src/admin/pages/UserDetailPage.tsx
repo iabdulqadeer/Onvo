@@ -21,6 +21,15 @@ interface Detail {
   kyc: { level: string; vendor: string | null; document: string | null; reviewedAt: string | null; reason: string | null };
   limits: { key: 'buyDaily' | 'sellDaily' | 'withdrawDaily'; label: string; used: string; limit: string }[];
   balances: { asset: string; label: string; amount: string }[];
+  profiles: {
+    id: string;
+    type: 'PERSONAL' | 'BUSINESS';
+    name: string;
+    status: 'ACTIVE' | 'PENDING_REVIEW' | 'REJECTED';
+    custodyAccountId: string | null;
+    balances: { asset: string; label: string; amount: string }[];
+    wallets: { id: string; asset: string; label: string; assetLabel: string; address: string; context: string }[];
+  }[];
   orders: Order[];
   sessions: { id: string; deviceName: string; ip: string; location: string; lastSeenAt: string }[];
   addresses: { id: string; label: string; network: string; short: string }[];
@@ -147,9 +156,49 @@ export function UserDetailPage() {
               <KvRow key={b.asset} k={b.label} v={<span className="num">{num(b.amount, b.asset === 'BTC' ? 5 : 2)}</span>} />
             ))}
             <p style={{ marginTop: 8, fontSize: 12.5 }} className="muted">
-              From the ledger, updated live.
+              All profiles together, from the ledger, updated live.
             </p>
           </Card>
+          {data.profiles.map((p) => (
+            <Card
+              key={p.id}
+              title={
+                <>
+                  {p.type === 'BUSINESS' ? `Business: ${p.name}` : 'Personal profile'}{' '}
+                  {p.status !== 'ACTIVE' && (
+                    <Pill tone={p.status === 'REJECTED' ? 'danger' : 'warn'} size="xs">
+                      {p.status === 'REJECTED' ? 'Rejected' : 'In review'}
+                    </Pill>
+                  )}
+                </>
+              }
+              sub={p.custodyAccountId ? `Vault Account ${p.custodyAccountId}` : 'No Vault Account yet'}
+              labelledBy={`prof-${p.id}`}
+            >
+              {p.balances.length === 0 && <p className="muted">No balance.</p>}
+              {p.balances.map((b) => (
+                <KvRow key={b.asset} k={b.label} v={<span className="num">{b.amount}</span>} />
+              ))}
+              {p.wallets.length > 0 && (
+                <>
+                  <p className="field-label" style={{ marginTop: 12 }}>
+                    Wallets
+                  </p>
+                  {p.wallets.map((w) => (
+                    <KvRow
+                      key={w.id}
+                      k={`${w.label} · ${w.assetLabel}`}
+                      v={
+                        <span className="mono" title={`${w.address} (${w.context})`}>
+                          {w.address.slice(0, 8)}…{w.address.slice(-6)}
+                        </span>
+                      }
+                    />
+                  ))}
+                </>
+              )}
+            </Card>
+          ))}
         </div>
       )}
 

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { request, type Principal } from './client';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { profileStore, request, type Principal } from './client';
 import { publicFeed, staffFeed, userFeed } from './realtime';
 
 const feedFor = (p?: Principal) => (p === 'staff' ? staffFeed : p === 'user' ? userFeed : publicFeed);
@@ -22,6 +22,9 @@ export function useQuery<T>(path: string | null, opts: { as?: Principal; liveOn?
   const [loading, setLoading] = useState(!!path);
   const seq = useRef(0);
   const live = (opts.liveOn ?? []).join(',');
+  // Customer data belongs to the selected profile: refetch when it changes.
+  const profile = useProfileId();
+  const profileKey = opts.as === 'user' ? profile : null;
 
   const reload = useCallback(async () => {
     if (!path) return;
@@ -37,7 +40,8 @@ export function useQuery<T>(path: string | null, opts: { as?: Principal; liveOn?
     } finally {
       if (n === seq.current) setLoading(false);
     }
-  }, [path, opts.as]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path, opts.as, profileKey]);
 
   useEffect(() => {
     setLoading(!!path);
@@ -61,6 +65,10 @@ export function useQuery<T>(path: string | null, opts: { as?: Principal; liveOn?
 
   const setData = useCallback((fn: (d: T | undefined) => T | undefined) => setDataState((d) => fn(d)), []);
   return { data, error, loading, reload, setData };
+}
+
+export function useProfileId() {
+  return useSyncExternalStore(profileStore.subscribe, profileStore.get, () => null);
 }
 
 /** Subscribe to one realtime event type. */

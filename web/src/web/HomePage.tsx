@@ -10,6 +10,7 @@ import { ErrorNote } from '../components/states';
 import { SiteFooter, SiteHeader } from './SiteHeader';
 import { assetOf, loadDraft, saveDraft, type TradeDraft } from './tradeDraft';
 import { mmss, useCountdown } from './useCountdown';
+import { profileLabel, useProfiles } from './profiles';
 import { useUser } from './userAuth';
 
 const NETWORKS = ['TRC20', 'ERC20', 'BEP20'] as const;
@@ -92,6 +93,7 @@ function TradeWidget() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const { me } = useUser();
+  const { current } = useProfiles();
   const initial = loadDraft();
   const [d, setD] = useState<TradeDraft>(() => ({
     mode: (params.get('mode') as 'sell') ?? initial?.mode ?? 'buy',
@@ -212,12 +214,18 @@ function TradeWidget() {
       <p className="trade__label">{isBuy ? 'Deliver to' : 'Send from'}</p>
       <div className="trade__options trade__options--2">
         <button type="button" className="option" aria-pressed={d.dest === 'inapp'} onClick={() => set({ dest: 'inapp' })}>
-          In-app wallet
+          {current?.type === 'BUSINESS' ? `${profileLabel(current)} wallet` : 'In-app wallet'}
         </button>
         <button type="button" className="option" aria-pressed={d.dest === 'external'} onClick={() => set({ dest: 'external' })}>
           External wallet
         </button>
       </div>
+
+      {isBuy && d.dest === 'inapp' && me && (
+        <p className="cell-sub" style={{ marginTop: 8 }}>
+          Delivered to your {d.coin === 'BTC' ? 'BTC' : `${d.coin} (${d.network})`} wallet{current?.type === 'BUSINESS' ? ` in ${profileLabel(current)}` : ''}. We make the wallet for you if you do not have one yet.
+        </p>
+      )}
 
       {isBuy && d.dest === 'external' && (
         <>

@@ -96,8 +96,8 @@ export interface Me {
 
 export interface ActivityItem {
   id: string;
-  ref: 'order' | 'transfer';
-  kind: 'buy' | 'sell' | 'transfer';
+  ref: 'order' | 'transfer' | 'swap';
+  kind: 'buy' | 'sell' | 'transfer' | 'swap';
   direction: 'in' | 'out';
   title: string;
   status: string;
@@ -108,4 +108,90 @@ export interface ActivityItem {
   signedAmount: string;
   fiat: string;
   at: string;
+}
+
+export interface Profile {
+  id: string;
+  type: 'PERSONAL' | 'BUSINESS';
+  name: string;
+  businessName: string | null;
+  registrationNumber: string | null;
+  businessCountry: string | null;
+  businessCountryName: string | null;
+  businessType: string | null;
+  website: string | null;
+  status: 'ACTIVE' | 'PENDING_REVIEW' | 'REJECTED';
+  reviewNote: string | null;
+  createdAt: string;
+}
+
+export interface WalletInfo {
+  id: string;
+  profileId: string;
+  asset: string;
+  coin: string;
+  network: string;
+  assetLabel: string;
+  name: string;
+  label: string;
+  address: string;
+  blockchain: string;
+  chainNetwork: string;
+  testnet: boolean;
+  balance: string;
+  usd: string;
+  createdAt: string;
+}
+
+export interface CreatableAsset {
+  asset: string;
+  coin: string;
+  network: string;
+  label: string;
+  name: string;
+}
+
+export interface CryptoMeta {
+  custody: { enabled: boolean; provider: string | null; live: boolean; networkType: 'test' | 'main' };
+  features: { wallets: boolean; deposits: boolean; withdrawals: boolean; swap: boolean; businessProfiles: boolean };
+  swap: { feePercent: number; minUsd: number; maxUsd: number; quoteTtlSeconds: number };
+  assets: { code: string; enabled: boolean; wallets: boolean; deposits: boolean; withdrawals: boolean; swap: boolean; minWithdrawal: string; withdrawalFee: string }[];
+}
+
+export interface AssetMeta {
+  code: string;
+  coin: string;
+  network: string;
+  label: string;
+  name: string;
+  decimals: number;
+  tradable: boolean;
+}
+
+export interface Meta {
+  assets: AssetMeta[];
+  countries: { code: string; name: string; fiat: string }[];
+  simulated: boolean;
+  crypto: CryptoMeta;
+}
+
+export interface SwapQuote {
+  id: string;
+  fromAsset: string;
+  toAsset: string;
+  fromCoin: string;
+  toCoin: string;
+  fromLabel: string;
+  toLabel: string;
+  fromAmount: string;
+  toAmount: string;
+  rate: string;
+  feePercent: string;
+  feeAmount: string;
+  usdValue: string;
+  status: 'QUOTED' | 'COMPLETED' | 'EXPIRED';
+  priceSource: string;
+  expiresAt: string;
+  executedAt: string | null;
+  createdAt: string;
 }

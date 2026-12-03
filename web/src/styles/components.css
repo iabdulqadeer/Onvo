@@ -524,3 +524,99 @@
   color: var(--subtle);
   cursor: default;
 }
+
+/* ───────── Wallets, swap, profiles ───────── */
+.warn-note {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.summary-box {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--accent-soft);
+}
+.wallet-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.profile-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--fill-2);
+}
+.profile-switch .segmented__btn {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.profile-switch__tag {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  font-size: 11px;
+  font-weight: 600;
+}
+.receive {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+}
+.receive:not(.receive--stack) > div {
+  flex: 1 1 220px;
+}
+.receive--stack {
+  flex-direction: column;
+  align-items: stretch;
+}
+.receive--stack .qr {
+  align-self: center;
+}
+.qr {
+  display: block;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  padding: 6px;
+}
+.qr--empty {
+  background: var(--fill);
+}
+.address-box__text {
+  margin: 8px 0;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--fill);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.card__body {
+  padding: 14px 16px 16px;
+}

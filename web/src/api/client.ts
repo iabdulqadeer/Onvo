@@ -44,6 +44,31 @@ export const tokens = {
   },
 };
 
+/** The customer's selected profile (personal or business), sent as x-profile-id. */
+const PROFILE_KEY = 'onvo.profile';
+const profileListeners = new Set<() => void>();
+export const profileStore = {
+  get(): string | null {
+    try {
+      return localStorage.getItem(PROFILE_KEY);
+    } catch {
+      return null;
+    }
+  },
+  set(id: string | null) {
+    if (id === profileStore.get()) return;
+    if (id) localStorage.setItem(PROFILE_KEY, id);
+    else localStorage.removeItem(PROFILE_KEY);
+    for (const l of profileListeners) l();
+  },
+  subscribe(l: () => void) {
+    profileListeners.add(l);
+    return () => {
+      profileListeners.delete(l);
+    };
+  },
+};
+
 const refreshing: Partial<Record<Principal, Promise<boolean>>> = {};
 
 async function refresh(p: Principal): Promise<boolean> {
@@ -84,6 +109,8 @@ export async function request<T = unknown>(path: string, opts: RequestOptions = 
   if (opts.body !== undefined) headers['content-type'] = 'application/json';
   const t = opts.as ? tokens.get(opts.as) : null;
   if (t) headers.authorization = `Bearer ${t.accessToken}`;
+  const profile = opts.as === 'user' ? profileStore.get() : null;
+  if (profile) headers['x-profile-id'] = profile;
   let res: Response;
   try {
     res = await fetch(`${API_URL}${path}`, {
@@ -104,6 +131,11 @@ export async function request<T = unknown>(path: string, opts: RequestOptions = 
   if (!res.ok) {
     const e = (data as { error?: { code: string; message: string; details?: unknown } })?.error;
     if (res.status === 401 && opts.as) tokens.set(opts.as, null);
+    // The saved profile no longer exists (other account, reseed): fall back to personal.
+    if (res.status === 404 && profile && e?.message?.startsWith('Profile') && !retried) {
+      profileStore.set(null);
+      return request<T>(path, opts, true);
+    }
     throw new ApiError(res.status, e?.code ?? 'error', e?.message ?? 'Something went wrong.', e?.details);
   }
   return data as T;
