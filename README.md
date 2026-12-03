@@ -90,6 +90,81 @@ With the API running, `LIVE_API=http://localhost:4000 flutter test test/live_api
 checks the mobile app's API layer against the real server: 2FA sign-in, a buy
 and the live socket updates through to completion.
 
+## Crypto wallets, withdrawals and swap (Vaultody)
+
+Every customer has a **personal** profile and can apply for a **business**
+profile (an admin approves it under *Admin → Business profiles*). Each profile
+has its own balances, history and wallets.
+
+- **Wallets:** in each profile a customer can create one labelled wallet per
+  coin and network (for example "Savings" for BTC and "Supplier payments" for
+  USDT on TRC20). Each profile is a Vaultody Vault Account. On account-based
+  chains, the coin and its tokens share one address.
+- **Buying crypto:** when the destination is the in-app wallet, the provider
+  delivers to that profile's wallet address. Balances are credited only after
+  the deposit webhook reports the final confirmation.
+- **Withdrawals:** a customer picks a saved address and gets a live estimate
+  (fee, total, what arrives). They confirm with 2FA. Large amounts wait for
+  admin approval; custody then moves the withdrawal through broadcast and mined
+  to completed. Sending to another Onvo wallet is internal and free.
+- **Swap:** prices come from Vaultody's USD market data. Vaultody has no
+  exchange endpoint, so a swap is a quoted conversion (20s by default, with a
+  fee percentage) settled on Onvo's ledger. The admin sets the fee and the
+  limits.
+
+### Admin switches
+
+*Admin → Crypto* (the `integrations.manage` permission, ADMIN role):
+
+- **Integration:**
+  - on or off, test or main network, Vault ID, fee priority
+  - withdrawal source: the customer's own wallet, or a hot wallet account
+  - connection test and asset sync
+  - the webhook URL and the recent webhook log
+- **Coins and networks:** turn each asset's wallets, deposits, withdrawals and
+  swap on or off; set the minimum withdrawal and the fee.
+- **Features and swap:** global switches (wallets, deposits, withdrawals, swap,
+  business profiles), plus swap fee, limits and quote lifetime.
+
+Changes reach the web and mobile apps straight away over the live connection.
+A disabled feature is hidden in the apps, and the API refuses it with
+`403 feature_disabled` or `403 asset_disabled`.
+
+### Connecting Vaultody
+
+1. In the Vaultody Dashboard, create a Vault and note its **Vault ID**. Set an
+   approval policy for outgoing transactions. Withdrawals wait for that policy
+   (an automatic rule for small amounts keeps them moving).
+2. Create an API key (*Developers → API Keys*). Put it in the server
+   environment as `VAULTODY_API_KEY`, `VAULTODY_API_SECRET` (the base64 secret,
+   as shown) and `VAULTODY_PASSPHRASE`. Never put these values in code, the
+   database or a chat.
+3. Add a webhook endpoint pointing at `https://<your-api>/webhooks/vaultody`.
+   *Admin → Crypto* shows the exact URL, built from `PUBLIC_API_URL`. Subscribe
+   to these events:
+   - `TRANSACTION_REQUEST`, `TRANSACTION_APPROVED`, `TRANSACTION_REJECTED`
+   - `TRANSACTION_BROADCASTED`, `OUTGOING_MINED`, `OUTGOING_MINED_WITH_ERRORS`, `OUTGOING_FAILED`
+   - `INCOMING_CONFIRMED_COIN_TX`, `INCOMING_CONFIRMED_TOKEN_TX`, `INCOMING_CONFIRMED_INTERNAL_TX`
+
+   Put its Signing Secret in `VAULTODY_WEBHOOK_SECRET`. Each request's
+   `X-Signature` is checked, and repeated deliveries are ignored.
+4. Restart the API. In *Admin → Crypto*, enter the Vault ID, choose the test
+   network first, turn the integration on, and press **Test connection**, then
+   **Sync assets**.
+5. When you are ready, switch to the main network. Wallets made on the test
+   network stay separate and are not reused.
+
+Without keys the API uses a custody simulator outside production. The
+simulator sends Vaultody-shaped signed webhooks through the same route, so
+every flow works locally. Use the dev deposit button on a wallet to fund it.
+
+Notes:
+
+- Vaultody requires key-pair request signing from 1 January 2027.
+  `server/src/integrations/vaultody/client.ts` holds the signing code.
+- Behind an HTTP proxy (such as this repository's cloud sandbox), start Node
+  with `NODE_USE_ENV_PROXY=1` so the API can reach Vaultody.
+
 ## Going to production
 
 - Set `NODE_ENV=production`, a strong `JWT_SECRET`, `CORS_ORIGINS` and
@@ -99,6 +174,7 @@ and the live socket updates through to completion.
   `server/src/adapters/index.ts`. The provider switches are `PARTNER_PROVIDER`,
   `CHAIN_PROVIDER`, `KYC_PROVIDER`, `EMAIL_PROVIDER` and `SCREENING_PROVIDER`.
   The server refuses to start with a provider name it has no adapter for.
+- Set the Vaultody keys (see above). In production without them, crypto wallets, deposits, withdrawals and swap stay off.
 - The dev-only routes (`/v1/dev/*`) and on-screen email codes are off in production.
 - Build the web app with `VITE_API_URL=https://api.example.com npm run build`, and
   the mobile app with `--dart-define=API_URL=https://api.example.com`.
