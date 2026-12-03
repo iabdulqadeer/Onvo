@@ -32,6 +32,8 @@ abstract final class AppColors {
   static const neutralFg = Color(0xFF3A4354);
   static const dangerFg = Color(0xFF9B1C1C);
   static const dangerLine = Color(0xFFF3C4C4);
+  static const dangerBg = Color(0xFFFDECEC);
+  static const warnFg = Color(0xFF7A4B00);
 
   static const noticeBg = Color(0xFFFFF6E5);
   static const noticeFg = Color(0xFF5C3800);

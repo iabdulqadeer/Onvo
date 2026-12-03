@@ -16,7 +16,11 @@ class AppButton extends StatelessWidget {
     this.height = 54,
     this.icon,
     this.fontSize,
+    this.busy = false,
   });
+
+  /// Shows a spinner and ignores taps while an action runs.
+  final bool busy;
 
   final String label;
   final VoidCallback? onPressed;
@@ -38,9 +42,11 @@ class AppButton extends StatelessWidget {
       width: double.infinity,
       height: height,
       child: TextButton(
-        onPressed: onPressed,
+        onPressed: busy ? null : onPressed,
         style: TextButton.styleFrom(
           backgroundColor: bg,
+          disabledBackgroundColor: onPressed == null && !busy ? bg.withValues(alpha: bg.a * 0.45) : bg,
+          disabledForegroundColor: fg.withValues(alpha: 0.8),
           foregroundColor: fg,
           overlayColor: fg,
           shape: RoundedRectangleBorder(
@@ -52,7 +58,13 @@ class AppButton extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (icon != null) ...[AppIcon(icon!, color: fg), const SizedBox(width: 10)],
+            if (busy) ...[
+              SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: fg)),
+              const SizedBox(width: 10),
+            ] else if (icon != null) ...[
+              AppIcon(icon!, color: fg),
+              const SizedBox(width: 10),
+            ],
             Text(label),
           ],
         ),

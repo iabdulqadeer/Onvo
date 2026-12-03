@@ -1,5 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../api/client.dart';
+import '../../api/live.dart';
+import '../../api/session.dart';
 import '../../routes.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_text.dart';
@@ -8,11 +11,38 @@ import '../../widgets/app_scaffold.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/fields.dart';
 import '../../widgets/surfaces.dart';
+import 'auth_common.dart';
 
-void _enterApp(BuildContext context) => Navigator.pushNamedAndRemoveUntil(context, Routes.buy, (_) => false);
-
-class LoginScreen extends StatelessWidget {
+class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
+
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> with Busy {
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+
+  @override
+  void dispose() {
+    _email.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _login() async {
+    final session = Session.read(context);
+    final nav = Navigator.of(context);
+    await run(() async {
+      final mfa = await session.login(_email.text.trim(), _password.text);
+      if (mfa != null) {
+        nav.pushNamed(Routes.twoFactor, arguments: mfa);
+      } else if (mounted) {
+        session.me?.emailVerified == false ? nav.pushNamed(Routes.verifyEmail) : enterApp(context);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -27,41 +57,30 @@ class LoginScreen extends StatelessWidget {
           lead: 'Log in to buy, sell and manage your wallet.',
         ),
         const SizedBox(height: 28),
-        const LabeledField(
-          label: 'Email',
-          initialValue: 'amara@example.com',
-          keyboardType: TextInputType.emailAddress,
-          autofillHints: [AutofillHints.email],
+        AutofillGroup(
+          child: Column(
+            children: [
+              LabeledField(
+                label: 'Email',
+                controller: _email,
+                keyboardType: TextInputType.emailAddress,
+                autofillHints: const [AutofillHints.email],
+              ),
+              const SizedBox(height: 16),
+              LabeledField(
+                label: 'Password',
+                obscure: true,
+                controller: _password,
+                onSubmitted: (_) => _login(),
+                autofillHints: const [AutofillHints.password],
+                trailingLabel: LinkText('Forgot password?', size: 13, onTap: () => Navigator.pushNamed(context, Routes.forgot)),
+              ),
+            ],
+          ),
         ),
-        const SizedBox(height: 16),
-        LabeledField(
-          label: 'Password',
-          obscure: true,
-          autofillHints: const [AutofillHints.password],
-          trailingLabel: LinkText('Forgot password?', size: 13, onTap: () => Navigator.pushNamed(context, Routes.forgot)),
-        ),
+        if (error != null) ...[const SizedBox(height: 16), ErrorBanner(error)],
         const SizedBox(height: 24),
-        AppButton(label: 'Log in', onPressed: () => Navigator.pushNamed(context, Routes.twoFactor)),
-        const SizedBox(height: 20),
-        Row(
-          children: [
-            const Expanded(child: Divider(color: AppColors.line, height: 1)),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text('or', style: AppText.body(13, color: AppColors.subtle)),
-            ),
-            const Expanded(child: Divider(color: AppColors.line, height: 1)),
-          ],
-        ),
-        const SizedBox(height: 20),
-        AppButton(
-          label: 'Log in with Face ID',
-          icon: AppIcons.faceId,
-          variant: AppButtonVariant.outline,
-          onPressed: () => _enterApp(context),
-        ),
-        const SizedBox(height: 8),
-        Center(child: Text('Only on devices you have signed in on before.', style: AppText.body(12.5, color: AppColors.subtle))),
+        AppButton(label: 'Log in', busy: busy, onPressed: _login),
         const SizedBox(height: 24),
       ],
       footer: [
@@ -79,8 +98,39 @@ class LoginScreen extends StatelessWidget {
   }
 }
 
-class TwoFactorScreen extends StatelessWidget {
+class TwoFactorScreen extends StatefulWidget {
   const TwoFactorScreen({super.key});
+
+  @override
+  State<TwoFactorScreen> createState() => _TwoFactorScreenState();
+}
+
+class _TwoFactorScreenState extends State<TwoFactorScreen> with Busy {
+  String _code = '';
+  bool _backup = false;
+  final _backupCtl = TextEditingController();
+
+  String? get _mfaToken => ModalRoute.of(context)?.settings.arguments as String?;
+
+  @override
+  void dispose() {
+    _backupCtl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _confirm() async {
+    final token = _mfaToken;
+    if (token == null) {
+      Navigator.pushNamedAndRemoveUntil(context, Routes.login, (_) => false);
+      return;
+    }
+    final session = Session.read(context);
+    final ok = await run(() async {
+      await session.loginTwoFactor(token, code: _backup ? null : _code, backupCode: _backup ? _backupCtl.text.trim() : null);
+      return true;
+    });
+    if (ok == true && mounted) enterApp(context);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -94,19 +144,38 @@ class TwoFactorScreen extends StatelessWidget {
           decoration: BoxDecoration(color: AppColors.accentSoft, borderRadius: BorderRadius.circular(16)),
           child: const AppIcon(AppIcons.shieldCheck, size: 28, color: AppColors.accent),
         ),
-        const AuthHeading(
-          title: 'Enter your 2FA code',
+        AuthHeading(
+          title: _backup ? 'Enter a backup code' : 'Enter your 2FA code',
           topGap: 20,
-          lead: 'Open your authenticator app and enter the 6-digit code for [BRAND].',
+          lead: _backup
+              ? 'Use one of the backup codes you saved when you turned on 2FA. Each code works once.'
+              : 'Open your authenticator app and enter the 6-digit code for [BRAND].',
         ),
         const SizedBox(height: 28),
-        const OtpBoxes(),
+        if (_backup)
+          AppInput(controller: _backupCtl, hint: 'xxxx-xxxx', radius: 12, semanticLabel: 'Backup code', style: AppText.mono(18))
+        else
+          OtpBoxes(
+            onChanged: (c) => setState(() => _code = c),
+            onCompleted: (_) => _confirm(),
+          ),
+        if (error != null) ...[const SizedBox(height: 16), ErrorBanner(error)],
         const SizedBox(height: 16),
-        LinkText('Use a backup code instead', onTap: () {}),
-        LinkText('Lost your device? Get help', onTap: () {}),
+        LinkText(_backup ? 'Use the authenticator app' : 'Use a backup code instead', onTap: () => setState(() => _backup = !_backup)),
+        LinkText(
+          'Lost your device? Get help',
+          onTap: () => showDialog<void>(
+            context: context,
+            builder: (c) => AlertDialog(
+              title: const Text('Lost your 2FA device?'),
+              content: const Text('Use a backup code, or contact support from the email on your account. We check your identity before removing 2FA.'),
+              actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+            ),
+          ),
+        ),
         const SizedBox(height: 24),
       ],
-      footer: [AppButton(label: 'Confirm', onPressed: () => _enterApp(context))],
+      footer: [AppButton(label: 'Confirm', busy: busy, onPressed: (_backup || _code.length == 6) ? _confirm : null)],
     );
   }
 }
@@ -118,8 +187,27 @@ class ForgotPasswordScreen extends StatefulWidget {
   State<ForgotPasswordScreen> createState() => _ForgotPasswordScreenState();
 }
 
-class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
+class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> with Busy {
+  final _email = TextEditingController();
   bool _sent = false;
+  String? _devCode;
+
+  @override
+  void dispose() {
+    _email.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final api = Session.read(context).api;
+    await run(() async {
+      final r = await api.post('/v1/auth/forgot', {'email': _email.text.trim()}, false);
+      setState(() {
+        _sent = true;
+        _devCode = r['devCode'] as String?;
+      });
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -131,48 +219,34 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           lead: 'Enter your account email. We will send you a code to set a new password.',
         ),
         const SizedBox(height: 28),
-        const LabeledField(
+        LabeledField(
           label: 'Email',
-          initialValue: 'amara@example.com',
+          controller: _email,
           keyboardType: TextInputType.emailAddress,
-          autofillHints: [AutofillHints.email],
+          autofillHints: const [AutofillHints.email],
         ),
+        if (error != null) ...[const SizedBox(height: 16), ErrorBanner(error)],
         if (_sent) ...[
           const SizedBox(height: 20),
-          Semantics(
-            liveRegion: true,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              decoration: BoxDecoration(color: AppColors.successBg, borderRadius: BorderRadius.circular(14)),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const AppIcon(AppIcons.check, strokeWidth: 2.4, color: AppColors.successFg),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      'If an account exists for this email, a code is on its way. It expires in 15 minutes.',
-                      style: AppText.body(14, height: 1.5, color: const Color(0xFF0B4A30)),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
+          const SuccessNote('If an account exists for this email, a code is on its way. It expires in 15 minutes.'),
+          DevCodeNote(_devCode),
         ],
         const SizedBox(height: 24),
       ],
       footer: [
         _sent
-            ? AppButton(label: 'Enter code', onPressed: () => Navigator.pushNamed(context, Routes.reset))
-            : AppButton(label: 'Send reset code', onPressed: () => setState(() => _sent = true)),
+            ? AppButton(
+                label: 'Enter code',
+                onPressed: () => Navigator.pushNamed(context, Routes.reset, arguments: (email: _email.text.trim(), devCode: _devCode)),
+              )
+            : AppButton(label: 'Send reset code', busy: busy, onPressed: _send),
         const SizedBox(height: 16),
         Center(
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Text('Remembered it? ', style: AppText.body(14, color: AppColors.muted)),
-              LinkText('Log in', onTap: () => Navigator.popUntil(context, ModalRoute.withName(Routes.login))),
+              LinkText('Log in', onTap: () => Navigator.pushNamedAndRemoveUntil(context, Routes.login, (_) => false)),
             ],
           ),
         ),
@@ -181,10 +255,43 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   }
 }
 
-class ResetPasswordScreen extends StatelessWidget {
+class ResetPasswordScreen extends StatefulWidget {
   const ResetPasswordScreen({super.key});
 
-  static const _rules = ['At least 12 characters', 'Includes a number', 'Includes a symbol'];
+  @override
+  State<ResetPasswordScreen> createState() => _ResetPasswordScreenState();
+}
+
+class _ResetPasswordScreenState extends State<ResetPasswordScreen> with Busy {
+  final _code = TextEditingController();
+  final _pw = TextEditingController();
+  final _pw2 = TextEditingController();
+
+  ({String email, String? devCode})? get _args => ModalRoute.of(context)?.settings.arguments as ({String email, String? devCode})?;
+
+  @override
+  void dispose() {
+    _code.dispose();
+    _pw.dispose();
+    _pw2.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_pw.text != _pw2.text) {
+      setState(() => error = ApiException(400, 'mismatch', 'The two passwords do not match.'));
+      return;
+    }
+    final api = Session.read(context).api;
+    final ok = await run(() async {
+      await api.post('/v1/auth/reset', {'email': _args?.email ?? '', 'code': _code.text.replaceAll(' ', ''), 'password': _pw.text}, false);
+      return true;
+    });
+    if (ok == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Password changed. Log in with your new password.')));
+      Navigator.pushNamedAndRemoveUntil(context, Routes.login, (_) => false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -194,35 +301,26 @@ class ResetPasswordScreen extends StatelessWidget {
         const SizedBox(height: 24),
         LabeledField(
           label: 'Code from your email',
-          initialValue: '584 302',
+          controller: _code,
+          hint: '000 000',
           keyboardType: TextInputType.number,
           autofillHints: const [AutofillHints.oneTimeCode],
           style: AppText.display(18, letterSpacing: 0.15),
         ),
+        DevCodeNote(_args?.devCode),
         const SizedBox(height: 16),
-        const LabeledField(label: 'New password', obscure: true, autofillHints: [AutofillHints.newPassword]),
-        const SizedBox(height: 10),
-        Semantics(
-          label: 'Password rules',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (final r in _rules)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Row(
-                    children: [
-                      const AppIcon(AppIcons.check, size: 16, strokeWidth: 2.6, color: AppColors.successFg),
-                      const SizedBox(width: 8),
-                      Text(r, style: AppText.body(13, color: AppColors.successFg)),
-                    ],
-                  ),
-                ),
-            ],
-          ),
+        LabeledField(
+          label: 'New password',
+          obscure: true,
+          controller: _pw,
+          onChanged: (_) => setState(() {}),
+          autofillHints: const [AutofillHints.newPassword],
         ),
         const SizedBox(height: 10),
-        const LabeledField(label: 'Repeat new password', obscure: true, autofillHints: [AutofillHints.newPassword]),
+        PasswordRules(_pw.text),
+        const SizedBox(height: 10),
+        LabeledField(label: 'Repeat new password', obscure: true, controller: _pw2, autofillHints: const [AutofillHints.newPassword]),
+        if (error != null) ...[const SizedBox(height: 16), ErrorBanner(error)],
         const SizedBox(height: 20),
         const NoteText(
           warning: true,
@@ -231,12 +329,7 @@ class ResetPasswordScreen extends StatelessWidget {
         ),
         const SizedBox(height: 24),
       ],
-      footer: [
-        AppButton(
-          label: 'Save new password',
-          onPressed: () => Navigator.popUntil(context, ModalRoute.withName(Routes.login)),
-        ),
-      ],
+      footer: [AppButton(label: 'Save new password', busy: busy, onPressed: PasswordRules.ok(_pw.text) ? _save : null)],
     );
   }
 }

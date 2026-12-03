@@ -5,10 +5,17 @@ sell, wallet, receive, send, activity and account.
 
 ```bash
 flutter pub get
-flutter run
+flutter run --dart-define=API_URL=http://localhost:4000
 flutter analyze
 flutter test
 ```
+
+The app talks to the API in `server/`. `API_URL` defaults to
+`http://localhost:4000`, which works on the iOS simulator and desktop. The
+Android emulator reaches your computer at `10.0.2.2`
+(`--dart-define=API_URL=http://10.0.2.2:4000`); a phone on your Wi-Fi needs your
+computer's LAN address. Debug builds allow plain `http` to local addresses;
+release builds should point at an `https` API.
 
 ## Layout
 
@@ -21,11 +28,21 @@ flutter test
 - `lib/screens/auth/`: the 9 sign-up and sign-in screens.
 - `lib/screens/app/`: the 9 signed-in screens.
 - `lib/routes.dart`: one named route per screen.
+- `lib/api/`: `ApiClient` (JSON over HTTP, refreshes the access token on 401),
+  `Session` (the signed-in user, shared through `SessionScope`), `Realtime`
+  (WebSocket feed with reconnect), `LiveQuery` (a widget that loads data and
+  reloads it when a matching live event arrives), models and formatting.
+  Tokens are kept in the Keychain or Keystore (`flutter_secure_storage`).
 
 Fonts (Inter, Space Grotesk, JetBrains Mono, all SIL OFL) are bundled in
 `assets/google_fonts/`, and runtime fetching is switched off, so the app never
 downloads fonts.
 
-The screens show the design's sample data and placeholders (`[BRAND]`,
-`[DEPOSIT ADDRESS]` and so on). The QR codes are placeholder drawings. Use a
-real QR renderer once addresses come from the backend.
+Order status, balances, activity and identity checks update live while a
+screen is open. QR codes (2FA setup, deposit addresses) are real.
+
+## Tests
+
+`flutter test` renders every screen and runs the main flows against a fake API
+(`test/fake_api.dart`). `test/live_api_test.dart` runs against a real server
+when `LIVE_API` is set.

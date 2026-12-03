@@ -26,7 +26,10 @@ enum AppIcons {
   faceId('M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M9 9v1M15 9v1M12 9v4h-1M9 16c1.7 1.3 4.3 1.3 6 0'),
   idCard('M4 5h16v14H4zM8 10h.01M12 10h4M8 15h8'),
   selfie('M12 8a3 3 0 1 0 0 6 3 3 0 0 0 0-6M3 8V6a2 2 0 0 1 2-2h2M17 4h2a2 2 0 0 1 2 2v2M21 16v2a2 2 0 0 1-2 2h-2M7 20H5a2 2 0 0 1-2-2v-2'),
-  home('M3 11 12 4l9 7M5 10v10h14V10M10 20v-5h4v5');
+  home('M3 11 12 4l9 7M5 10v10h14V10M10 20v-5h4v5'),
+  info('M12 8h.01M11 12h1v5h1M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18'),
+  dot('M12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2'),
+  copy('M9 9h10v10H9zM5 15V5h10');
 
   const AppIcons(this.path);
   final String path;

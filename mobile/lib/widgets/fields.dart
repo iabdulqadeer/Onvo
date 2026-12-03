@@ -36,9 +36,15 @@ class LabeledField extends StatelessWidget {
     this.trailingLabel,
     this.style,
     this.radius = 12,
+    this.controller,
+    this.onChanged,
+    this.onSubmitted,
   });
 
   final String label;
+  final TextEditingController? controller;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
   final String? initialValue;
   final String? hint;
   final String? helper;
@@ -60,9 +66,19 @@ class LabeledField extends StatelessWidget {
         ),
         SizedBox(height: trailingLabel == null ? 6 : 2),
         obscure
-            ? _PasswordField(initialValue: initialValue, autofillHints: autofillHints, label: label)
-            : TextFormField(
+            ? _PasswordField(
                 initialValue: initialValue,
+                autofillHints: autofillHints,
+                label: label,
+                controller: controller,
+                onChanged: onChanged,
+                onSubmitted: onSubmitted,
+              )
+            : TextFormField(
+                controller: controller,
+                onChanged: onChanged,
+                onFieldSubmitted: onSubmitted,
+                initialValue: controller == null ? initialValue : null,
                 keyboardType: keyboardType,
                 autofillHints: autofillHints,
                 style: style ?? AppText.body(15),
@@ -78,8 +94,11 @@ class LabeledField extends StatelessWidget {
 }
 
 class _PasswordField extends StatefulWidget {
-  const _PasswordField({this.initialValue, this.autofillHints, required this.label});
+  const _PasswordField({this.initialValue, this.autofillHints, required this.label, this.controller, this.onChanged, this.onSubmitted});
 
+  final TextEditingController? controller;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
   final String? initialValue;
   final Iterable<String>? autofillHints;
   final String label;
@@ -94,7 +113,10 @@ class _PasswordFieldState extends State<_PasswordField> {
   @override
   Widget build(BuildContext context) {
     return TextFormField(
-      initialValue: widget.initialValue,
+      controller: widget.controller,
+      onChanged: widget.onChanged,
+      onFieldSubmitted: widget.onSubmitted,
+      initialValue: widget.controller == null ? widget.initialValue : null,
       obscureText: !_show,
       autofillHints: widget.autofillHints,
       style: AppText.body(15),
@@ -111,8 +133,20 @@ class _PasswordFieldState extends State<_PasswordField> {
 
 /// Plain bordered input (address, OTP code) with no label row.
 class AppInput extends StatelessWidget {
-  const AppInput({super.key, this.hint, this.initialValue, this.style, this.keyboardType, this.radius = 10, this.semanticLabel});
+  const AppInput({
+    super.key,
+    this.hint,
+    this.initialValue,
+    this.style,
+    this.keyboardType,
+    this.radius = 10,
+    this.semanticLabel,
+    this.controller,
+    this.onChanged,
+  });
 
+  final TextEditingController? controller;
+  final ValueChanged<String>? onChanged;
   final String? hint;
   final String? initialValue;
   final TextStyle? style;
@@ -126,7 +160,9 @@ class AppInput extends StatelessWidget {
       textField: true,
       label: semanticLabel,
       child: TextFormField(
-        initialValue: initialValue,
+        controller: controller,
+        onChanged: onChanged,
+        initialValue: controller == null ? initialValue : null,
         keyboardType: keyboardType,
         style: style ?? AppText.body(14),
         decoration: _decoration(hint: hint, radius: radius).copyWith(hintStyle: (style ?? AppText.body(14)).copyWith(color: AppColors.subtle)),
@@ -137,9 +173,15 @@ class AppInput extends StatelessWidget {
 
 /// Six single-digit boxes that move focus forward and back as the user types.
 class OtpBoxes extends StatefulWidget {
-  const OtpBoxes({super.key, this.initial = const []});
+  const OtpBoxes({super.key, this.initial = const [], this.onChanged, this.onCompleted});
 
   final List<String> initial;
+
+  /// The digits typed so far, as one string.
+  final ValueChanged<String>? onChanged;
+
+  /// Called once all six digits are in.
+  final ValueChanged<String>? onCompleted;
 
   @override
   State<OtpBoxes> createState() => _OtpBoxesState();
@@ -149,6 +191,22 @@ class _OtpBoxesState extends State<OtpBoxes> {
   late final List<TextEditingController> _controllers =
       List.generate(6, (i) => TextEditingController(text: i < widget.initial.length ? widget.initial[i] : ''));
   late final List<FocusNode> _nodes = List.generate(6, (_) => FocusNode());
+
+  String get _code => _controllers.map((c) => c.text).join();
+
+  void _changed() {
+    final code = _code;
+    widget.onChanged?.call(code);
+    if (code.length == 6) widget.onCompleted?.call(code);
+  }
+
+  /// Spreads a pasted or autofilled code across the boxes.
+  void _fill(int from, String digits) {
+    for (var j = 0; j < digits.length && from + j < 6; j++) {
+      _controllers[from + j].text = digits[j];
+    }
+    _nodes[(from + digits.length).clamp(0, 5)].requestFocus();
+  }
 
   @override
   void dispose() {
@@ -180,14 +238,20 @@ class _OtpBoxesState extends State<OtpBoxes> {
                   textAlign: TextAlign.center,
                   textAlignVertical: TextAlignVertical.center,
                   keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(1)],
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
                   style: AppText.display(24),
                   expands: true,
                   maxLines: null,
                   decoration: _decoration().copyWith(contentPadding: EdgeInsets.zero),
                   onChanged: (v) {
-                    if (v.isNotEmpty && i < 5) _nodes[i + 1].requestFocus();
-                    if (v.isEmpty && i > 0) _nodes[i - 1].requestFocus();
+                    if (v.length > 1) {
+                      _fill(i, v);
+                    } else if (v.isNotEmpty && i < 5) {
+                      _nodes[i + 1].requestFocus();
+                    } else if (v.isEmpty && i > 0) {
+                      _nodes[i - 1].requestFocus();
+                    }
+                    _changed();
                   },
                 ),
               ),

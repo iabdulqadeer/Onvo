@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'api/session.dart';
 import 'routes.dart';
 import 'screens/app/trade_screens.dart';
 import 'screens/app/wallet_screens.dart';
@@ -10,9 +11,16 @@ import 'screens/auth/sign_in_screens.dart';
 import 'screens/auth/sign_up_screens.dart';
 import 'theme/app_theme.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
   registerBundledFonts();
-  runApp(const OnvoApp());
+  final session = Session.secure();
+  final signedIn = await session.restore();
+  final me = session.me;
+  runApp(OnvoApp(
+    session: session,
+    initialRoute: !signedIn ? Routes.welcome : (me != null && !me.emailVerified ? Routes.verifyEmail : Routes.buy),
+  ));
 }
 
 /// Fonts ship in `assets/google_fonts/`; never fetch them over the network.
@@ -26,9 +34,10 @@ void registerBundledFonts() {
   }
 }
 
-class OnvoApp extends StatelessWidget {
-  const OnvoApp({super.key, this.initialRoute = Routes.welcome});
+class OnvoApp extends StatefulWidget {
+  const OnvoApp({super.key, required this.session, this.initialRoute = Routes.welcome});
 
+  final Session session;
   final String initialRoute;
 
   static final Map<String, WidgetBuilder> routes = {
@@ -53,13 +62,45 @@ class OnvoApp extends StatelessWidget {
   };
 
   @override
+  State<OnvoApp> createState() => _OnvoAppState();
+}
+
+class _OnvoAppState extends State<OnvoApp> {
+  final _nav = GlobalKey<NavigatorState>();
+  late bool _wasSignedIn = widget.session.signedIn;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.session.addListener(_onSession);
+  }
+
+  @override
+  void dispose() {
+    widget.session.removeListener(_onSession);
+    super.dispose();
+  }
+
+  // When the session ends (signed out elsewhere, password reset, expired),
+  // go back to log-in.
+  void _onSession() {
+    final now = widget.session.signedIn;
+    if (_wasSignedIn && !now) _nav.currentState?.pushNamedAndRemoveUntil(Routes.login, (_) => false);
+    _wasSignedIn = now;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: '[BRAND]',
-      debugShowCheckedModeBanner: false,
-      theme: buildAppTheme(),
-      initialRoute: initialRoute,
-      routes: routes,
+    return SessionScope(
+      session: widget.session,
+      child: MaterialApp(
+        title: '[BRAND]',
+        navigatorKey: _nav,
+        debugShowCheckedModeBanner: false,
+        theme: buildAppTheme(),
+        initialRoute: widget.initialRoute,
+        routes: OnvoApp.routes,
+      ),
     );
   }
 }
