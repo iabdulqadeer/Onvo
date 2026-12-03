@@ -95,7 +95,7 @@ describe('quotes and orders', () => {
   it('runs a buy to the in-app wallet from quote to completed, with realtime updates and a ledger credit', async () => {
     const token = await loginCustomer('a.mensah@example.com');
     const user = await prisma.user.findUniqueOrThrow({ where: { email: 'a.mensah@example.com' } });
-    const before = Number((await prisma.balance.findUnique({ where: { userId_asset: { userId: user.id, asset: 'USDT_TRC20' } } }))?.amount ?? 0);
+    const before = Number((await prisma.balance.findFirst({ where: { userId: user.id, asset: 'USDT_TRC20', profile: { type: 'PERSONAL' } } }))?.amount ?? 0);
     const feed = record(`user:${user.id}`);
 
     const q = await api('POST', '/v1/quotes', { token, body: { side: 'BUY', asset: 'USDT_TRC20', fiatCurrency: 'USD', fiatAmount: 100, destination: 'inapp' } });
@@ -115,7 +115,7 @@ describe('quotes and orders', () => {
     });
     expect(done.events.map((e: any) => e.to).filter(Boolean)).toEqual(['CREATED', 'AWAITING_PAYMENT', 'PAYMENT_CONFIRMED', 'CRYPTO_SENT', 'COMPLETED']);
     expect(done.txHash).toBeTruthy();
-    const after = Number((await prisma.balance.findUniqueOrThrow({ where: { userId_asset: { userId: user.id, asset: 'USDT_TRC20' } } })).amount);
+    const after = Number((await prisma.balance.findFirstOrThrow({ where: { userId: user.id, asset: 'USDT_TRC20', profile: { type: 'PERSONAL' } } })).amount);
     expect(after - before).toBeCloseTo(offer.receive, 2);
     const statuses = feed.msgs.filter((m) => m.type === 'order.updated').map((m: any) => m.data.status);
     expect(statuses).toContain('PAYMENT_CONFIRMED');
@@ -150,7 +150,7 @@ describe('quotes and orders', () => {
   it('sells from the in-app wallet: debits at once, pays out, completes', async () => {
     const token = await loginCustomer('a.mensah@example.com');
     const user = await prisma.user.findUniqueOrThrow({ where: { email: 'a.mensah@example.com' } });
-    const bal = async () => Number((await prisma.balance.findUniqueOrThrow({ where: { userId_asset: { userId: user.id, asset: 'USDT_TRC20' } } })).amount);
+    const bal = async () => Number((await prisma.balance.findFirstOrThrow({ where: { userId: user.id, asset: 'USDT_TRC20', profile: { type: 'PERSONAL' } } })).amount);
     const before = await bal();
     const acct = await prisma.payoutAccount.findFirstOrThrow({ where: { userId: user.id, method: 'bank' } });
     const q = await api('POST', '/v1/quotes', { token, body: { side: 'SELL', asset: 'USDT_TRC20', fiatCurrency: 'EUR', cryptoAmount: 50 } });
@@ -213,10 +213,10 @@ describe('wallet and sends', () => {
   it('simulated deposits credit the wallet', async () => {
     const token = await loginCustomer('a.mensah@example.com');
     const user = await prisma.user.findUniqueOrThrow({ where: { email: 'a.mensah@example.com' } });
-    const before = Number((await prisma.balance.findUnique({ where: { userId_asset: { userId: user.id, asset: 'USDC_ERC20' } } }))?.amount ?? 0);
+    const before = Number((await prisma.balance.findFirst({ where: { userId: user.id, asset: 'USDC_ERC20', profile: { type: 'PERSONAL' } } }))?.amount ?? 0);
     const d = await api('POST', '/v1/dev/deposit', { token, body: { asset: 'USDC_ERC20', amount: 42 } });
     expect(d.status).toBe(200);
-    await waitFor(async () => Number((await prisma.balance.findUniqueOrThrow({ where: { userId_asset: { userId: user.id, asset: 'USDC_ERC20' } } })).amount) === before + 42);
+    await waitFor(async () => Number((await prisma.balance.findFirstOrThrow({ where: { userId: user.id, asset: 'USDC_ERC20', profile: { type: 'PERSONAL' } } })).amount) === before + 42);
   });
 });
 

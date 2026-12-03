@@ -81,15 +81,22 @@ describe('admin operations', () => {
     const novak = w.body.pending.find((p: any) => p.user.email === 'l.novak@example.com');
     const dube = w.body.pending.find((p: any) => p.user.email === 'm.dube@example.com');
     const ok = await api('POST', `/admin/v1/withdrawals/${novak.id}/approve`, { token: rita });
-    expect(ok.body.transfer.status).toBe('SENT');
+    // Approval hands the withdrawal to the custody provider, which broadcasts and mines it.
+    expect(['PROCESSING', 'SENT']).toContain(ok.body.transfer.status);
+    const mined = await waitFor(async () => {
+      const t = await prisma.transfer.findUniqueOrThrow({ where: { id: novak.id } });
+      return t.status === 'COMPLETED' && t;
+    });
+    expect(mined.txHash).toBeTruthy();
+    expect(mined.providerRequestId).toBeTruthy();
     const twice = await api('POST', `/admin/v1/withdrawals/${novak.id}/approve`, { token: rita });
     expect(twice.status).toBe(409);
 
     const user = await prisma.user.findUniqueOrThrow({ where: { email: 'm.dube@example.com' } });
-    const before = Number((await prisma.balance.findUniqueOrThrow({ where: { userId_asset: { userId: user.id, asset: 'BTC' } } })).amount);
+    const before = Number((await prisma.balance.findFirstOrThrow({ where: { userId: user.id, asset: 'BTC', profile: { type: 'PERSONAL' } } })).amount);
     const no = await api('POST', `/admin/v1/withdrawals/${dube.id}/reject`, { token: rita, body: { reason: 'High-risk address' } });
     expect(no.body.transfer.status).toBe('REJECTED');
-    const after = Number((await prisma.balance.findUniqueOrThrow({ where: { userId_asset: { userId: user.id, asset: 'BTC' } } })).amount);
+    const after = Number((await prisma.balance.findFirstOrThrow({ where: { userId: user.id, asset: 'BTC', profile: { type: 'PERSONAL' } } })).amount);
     expect(after - before).toBeCloseTo(0.25002, 8);
 
     // Operations cannot approve withdrawals.

@@ -1,27 +1,55 @@
-/** Coins and networks supported by the platform. */
+/** Networks the platform supports, as customers see them. */
 export const NETWORKS = ['TRC20', 'ERC20', 'BEP20'] as const;
 export type Network = (typeof NETWORKS)[number] | 'BTC';
+/** Coins customers can buy and sell through partners. */
 export const COINS = ['USDT', 'USDC', 'BTC'] as const;
-export type Coin = (typeof COINS)[number];
+/** Every coin the wallets hold (trading coins plus the native coins of each chain). */
+export const WALLET_COINS = ['USDT', 'USDC', 'BTC', 'ETH', 'TRX', 'BNB'] as const;
+export type Coin = (typeof WALLET_COINS)[number];
+
+/** How the custody provider (Vaultody) names an asset's chain. */
+export interface ProviderChain {
+  blockchain: 'tron' | 'ethereum' | 'binance-smart-chain' | 'bitcoin';
+  /** Network on main and on test vaults. */
+  mainnet: string;
+  testnet: string;
+  /** Unit to look the asset up by, and whether it is the chain's own coin. */
+  unit: string;
+  kind: 'coin' | 'token';
+  /** Bitcoin-family chains send with "multiple transfer" and hold one asset per address. */
+  utxo: boolean;
+}
 
 export interface AssetInfo {
   code: string;
   coin: Coin;
   network: Network;
   label: string;
+  name: string;
   decimals: number;
-  /** Minimum on-chain withdrawal fee charged to the user, in units of the coin. */
+  /** Default fee charged to the customer per withdrawal, in units of the coin (editable in the admin). */
   networkFee: number;
+  /** Bought and sold through partners. */
+  tradable: boolean;
+  chain: ProviderChain;
 }
 
+const TRON = { blockchain: 'tron', mainnet: 'mainnet', testnet: 'nile', utxo: false } as const;
+const ETH = { blockchain: 'ethereum', mainnet: 'mainnet', testnet: 'sepolia', utxo: false } as const;
+const BSC = { blockchain: 'binance-smart-chain', mainnet: 'mainnet', testnet: 'testnet', utxo: false } as const;
+const BTC = { blockchain: 'bitcoin', mainnet: 'mainnet', testnet: 'testnet', utxo: true } as const;
+
 export const ASSETS: AssetInfo[] = [
-  { code: 'USDT_TRC20', coin: 'USDT', network: 'TRC20', label: 'USDT (TRC20)', decimals: 2, networkFee: 1 },
-  { code: 'USDT_ERC20', coin: 'USDT', network: 'ERC20', label: 'USDT (ERC20)', decimals: 2, networkFee: 4.5 },
-  { code: 'USDT_BEP20', coin: 'USDT', network: 'BEP20', label: 'USDT (BEP20)', decimals: 2, networkFee: 0.3 },
-  { code: 'USDC_TRC20', coin: 'USDC', network: 'TRC20', label: 'USDC (TRC20)', decimals: 2, networkFee: 1 },
-  { code: 'USDC_ERC20', coin: 'USDC', network: 'ERC20', label: 'USDC (ERC20)', decimals: 2, networkFee: 4.5 },
-  { code: 'USDC_BEP20', coin: 'USDC', network: 'BEP20', label: 'USDC (BEP20)', decimals: 2, networkFee: 0.3 },
-  { code: 'BTC', coin: 'BTC', network: 'BTC', label: 'BTC', decimals: 5, networkFee: 0.00002 },
+  { code: 'USDT_TRC20', coin: 'USDT', network: 'TRC20', label: 'USDT (TRC20)', name: 'Tether', decimals: 2, networkFee: 1, tradable: true, chain: { ...TRON, unit: 'USDT', kind: 'token' } },
+  { code: 'USDT_ERC20', coin: 'USDT', network: 'ERC20', label: 'USDT (ERC20)', name: 'Tether', decimals: 2, networkFee: 4.5, tradable: true, chain: { ...ETH, unit: 'USDT', kind: 'token' } },
+  { code: 'USDT_BEP20', coin: 'USDT', network: 'BEP20', label: 'USDT (BEP20)', name: 'Tether', decimals: 2, networkFee: 0.3, tradable: true, chain: { ...BSC, unit: 'USDT', kind: 'token' } },
+  { code: 'USDC_TRC20', coin: 'USDC', network: 'TRC20', label: 'USDC (TRC20)', name: 'USD Coin', decimals: 2, networkFee: 1, tradable: true, chain: { ...TRON, unit: 'USDC', kind: 'token' } },
+  { code: 'USDC_ERC20', coin: 'USDC', network: 'ERC20', label: 'USDC (ERC20)', name: 'USD Coin', decimals: 2, networkFee: 4.5, tradable: true, chain: { ...ETH, unit: 'USDC', kind: 'token' } },
+  { code: 'USDC_BEP20', coin: 'USDC', network: 'BEP20', label: 'USDC (BEP20)', name: 'USD Coin', decimals: 2, networkFee: 0.3, tradable: true, chain: { ...BSC, unit: 'USDC', kind: 'token' } },
+  { code: 'BTC', coin: 'BTC', network: 'BTC', label: 'BTC', name: 'Bitcoin', decimals: 5, networkFee: 0.00002, tradable: true, chain: { ...BTC, unit: 'BTC', kind: 'coin' } },
+  { code: 'ETH', coin: 'ETH', network: 'ERC20', label: 'ETH (Ethereum)', name: 'Ether', decimals: 5, networkFee: 0.0008, tradable: false, chain: { ...ETH, unit: 'ETH', kind: 'coin' } },
+  { code: 'TRX', coin: 'TRX', network: 'TRC20', label: 'TRX (Tron)', name: 'Tron', decimals: 2, networkFee: 1.1, tradable: false, chain: { ...TRON, unit: 'TRX', kind: 'coin' } },
+  { code: 'BNB', coin: 'BNB', network: 'BEP20', label: 'BNB (BNB Chain)', name: 'BNB', decimals: 4, networkFee: 0.0005, tradable: false, chain: { ...BSC, unit: 'BNB', kind: 'coin' } },
 ];
 
 export const ASSET_CODES = ASSETS.map((a) => a.code);
@@ -32,8 +60,10 @@ export function assetInfo(code: string): AssetInfo {
   return a;
 }
 
+const NATIVE: Record<string, string> = { BTC: 'BTC', ETH: 'ETH', TRX: 'TRX', BNB: 'BNB' };
+
 export function assetCode(coin: string, network?: string | null): string {
-  if (coin === 'BTC') return 'BTC';
+  if (NATIVE[coin]) return NATIVE[coin]!;
   return `${coin}_${network ?? 'TRC20'}`;
 }
 

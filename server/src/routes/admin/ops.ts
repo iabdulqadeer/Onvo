@@ -1,7 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { requireStaff, staffActor } from '../../auth/guards.ts';
 import { prisma, type Prisma } from '../../db.ts';
-import { ASSETS, shortAddress } from '../../lib/assets.ts';
+import { ASSETS, assetInfo, shortAddress } from '../../lib/assets.ts';
+import { D, type Dec } from '../../lib/money.ts';
+import { serializeProfile } from '../../services/profiles.ts';
 import { countryName } from '../../lib/countries.ts';
 import { notFound } from '../../lib/errors.ts';
 import { minutes, startOfDay, days } from '../../lib/time.ts';
@@ -207,7 +209,7 @@ export async function adminOpsRoutes(app: FastifyInstance) {
     const u = await findUser(req.params.id);
     if (!u) throw notFound('User');
     const since = startOfDay();
-    const [balances, orders, sessions, addresses, transfers, buy, sell, out, notes, check] = await Promise.all([
+    const [balances, orders, sessions, addresses, transfers, buy, sell, out, notes, check, profiles, wallets] = await Promise.all([
       prisma.balance.findMany({ where: { userId: u.id } }),
       prisma.order.findMany({ where: { userId: u.id }, include: { partner: true }, orderBy: { createdAt: 'desc' }, take: 25 }),
       prisma.session.findMany({ where: { userId: u.id, revokedAt: null, expiresAt: { gt: new Date() } }, orderBy: { lastSeenAt: 'desc' } }),
@@ -218,8 +220,12 @@ export async function adminOpsRoutes(app: FastifyInstance) {
       prisma.transfer.aggregate({ where: { userId: u.id, direction: 'OUT', createdAt: { gte: since }, status: { notIn: ['REJECTED', 'FAILED'] } }, _sum: { usdValue: true } }),
       prisma.note.findMany({ where: { userId: u.id }, orderBy: { createdAt: 'desc' } }),
       prisma.kycCheck.findFirst({ where: { userId: u.id }, orderBy: { createdAt: 'desc' } }),
+      prisma.profile.findMany({ where: { userId: u.id }, orderBy: { type: 'asc' } }),
+      prisma.wallet.findMany({ where: { userId: u.id }, orderBy: { createdAt: 'asc' } }),
     ]);
-    const bal = Object.fromEntries(balances.map((b) => [b.asset, b.amount]));
+    // Totals across the user's profiles.
+    const bal: Record<string, Dec> = {};
+    for (const b of balances) bal[b.asset] = (bal[b.asset] ?? D(0)).add(b.amount);
     return {
       user: { ...serializeUser(u), handle: u.email.split('@')[0], kyc: KYC_LABEL[u.kycStatus] },
       kyc: { level: KYC_LABEL[u.kycStatus], vendor: u.kycVendor, document: u.kycDocument, reviewedAt: u.kycReviewedAt?.toISOString() ?? null, reason: check?.reason ?? null },
@@ -232,6 +238,16 @@ export async function adminOpsRoutes(app: FastifyInstance) {
         asset: a.code,
         label: a.label,
         amount: (bal[a.code] ?? 0).toFixed(a.decimals),
+      })),
+      profiles: profiles.map((p) => ({
+        ...serializeProfile(p),
+        custodyAccountId: p.custodyAccountId,
+        balances: balances
+          .filter((b) => b.profileId === p.id && !b.amount.isZero())
+          .map((b) => ({ asset: b.asset, label: assetInfo(b.asset).label, amount: b.amount.toFixed(assetInfo(b.asset).decimals) })),
+        wallets: wallets
+          .filter((w) => w.profileId === p.id)
+          .map((w) => ({ id: w.id, asset: w.asset, label: w.label, assetLabel: assetInfo(w.asset).label, address: w.address, context: w.provider, createdAt: w.createdAt.toISOString() })),
       })),
       orders: orders.map(serializeOrder),
       transfers: transfers.map(serializeTransfer),

@@ -26,6 +26,19 @@ const schema = z.object({
   EMAIL_PROVIDER: z.string().default('console'),
   SCREENING_PROVIDER: z.string().default('simulator'),
 
+  /**
+   * Vaultody (custody: wallets, deposits, withdrawals, prices). Create the key in
+   * the Vaultody Dashboard under Developers → API Keys. Without a key the
+   * built-in custody simulator is used outside production.
+   */
+  VAULTODY_API_KEY: z.string().default(''),
+  /** Base64 API secret, exactly as the Dashboard shows it. */
+  VAULTODY_API_SECRET: z.string().default(''),
+  VAULTODY_PASSPHRASE: z.string().default(''),
+  /** Signing Secret of the webhook endpoint (Dashboard → Developers → Webhooks), for the X-Signature check. */
+  VAULTODY_WEBHOOK_SECRET: z.string().default(''),
+  VAULTODY_BASE_URL: z.string().default('https://rest.vaultody.com'),
+
   /** Simulator timings in milliseconds. */
   SIM_PAYMENT_DELAY_MS: z.coerce.number().default(4000),
   SIM_CHAIN_DELAY_MS: z.coerce.number().default(5000),
@@ -53,6 +66,7 @@ export const config = {
   ...parsed.data,
   isProd: parsed.data.NODE_ENV === 'production',
   exposeDevCodes: parsed.data.NODE_ENV !== 'production' && (parsed.data.EXPOSE_DEV_CODES || parsed.data.EMAIL_PROVIDER === 'console'),
+  vaultodyConfigured: Boolean(parsed.data.VAULTODY_API_KEY && parsed.data.VAULTODY_API_SECRET && parsed.data.VAULTODY_PASSPHRASE),
   corsOrigins: parsed.data.CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean),
 };
 export type Config = typeof config;

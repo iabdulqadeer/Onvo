@@ -1,4 +1,4 @@
-import { prisma, type Order, type Transfer } from '../db.ts';
+import { prisma, type Order, type Swap, type Transfer } from '../db.ts';
 import { assetInfo } from '../lib/assets.ts';
 
 export type Tone = 'pending' | 'sent' | 'done' | 'failed';
@@ -48,8 +48,8 @@ export function transferCustomerStatus(t: Pick<Transfer, 'status' | 'direction'>
 
 export interface ActivityItem {
   id: string;
-  ref: 'order' | 'transfer';
-  kind: 'buy' | 'sell' | 'transfer';
+  ref: 'order' | 'transfer' | 'swap';
+  kind: 'buy' | 'sell' | 'transfer' | 'swap';
   direction: 'in' | 'out';
   title: string;
   status: string;
@@ -103,25 +103,61 @@ export function transferItem(t: Transfer & { addressBook?: { label: string } | n
     network: a.network,
     amount: fmtN(amt, a.decimals),
     signedAmount: `${incoming ? '+' : '−'}${fmtN(amt, a.decimals)}`,
-    fiat: incoming ? 'From external wallet' : t.addressBook ? `To ${t.addressBook.label}` : 'To saved address',
+    fiat: incoming
+      ? t.providerStatus === 'internal'
+        ? 'From another Onvo wallet'
+        : t.orderId
+          ? `Delivered for order ${t.orderId}`
+          : t.status === 'PROCESSING' && t.providerStatus
+            ? `${t.providerStatus} confirmations`
+            : 'Deposit to your wallet'
+      : t.addressBook
+        ? `To ${t.addressBook.label}`
+        : 'To saved address',
     at: t.createdAt.toISOString(),
   };
 }
 
-export async function activity(userId: string, filter: 'all' | 'buys' | 'sells' | 'transfers', before?: Date, limit = 30) {
+export function swapItem(s: Swap): ActivityItem {
+  const from = assetInfo(s.fromAsset);
+  const to = assetInfo(s.toAsset);
+  return {
+    id: s.id,
+    ref: 'swap',
+    kind: 'swap',
+    direction: 'in',
+    title: `Swapped ${from.coin} → ${to.coin}`,
+    status: 'Completed',
+    tone: 'done',
+    coin: to.coin,
+    network: to.network,
+    amount: fmtN(Number(s.toAmount), to.decimals),
+    signedAmount: `+${fmtN(Number(s.toAmount), to.decimals)}`,
+    fiat: `−${fmtN(Number(s.fromAmount), from.decimals)} ${from.coin} (${from.network})`,
+    at: (s.executedAt ?? s.createdAt).toISOString(),
+  };
+}
+
+export type ActivityFilter = 'all' | 'buys' | 'sells' | 'transfers' | 'swaps';
+
+/** A profile's history: orders, transfers and swaps, newest first. */
+export async function activity(profileId: string, filter: ActivityFilter, before?: Date, limit = 30) {
   const dateWhere = before ? { createdAt: { lt: before } } : {};
-  const [orders, transfers] = await Promise.all([
-    filter === 'transfers'
+  const [orders, transfers, swaps] = await Promise.all([
+    filter === 'transfers' || filter === 'swaps'
       ? []
       : prisma.order.findMany({
-          where: { userId, ...dateWhere, ...(filter === 'buys' ? { side: 'BUY' as const } : filter === 'sells' ? { side: 'SELL' as const } : {}) },
+          where: { profileId, ...dateWhere, ...(filter === 'buys' ? { side: 'BUY' as const } : filter === 'sells' ? { side: 'SELL' as const } : {}) },
           orderBy: { createdAt: 'desc' },
           take: limit,
         }),
-    filter === 'buys' || filter === 'sells'
-      ? []
-      : prisma.transfer.findMany({ where: { userId, ...dateWhere }, include: { addressBook: true }, orderBy: { createdAt: 'desc' }, take: limit }),
+    filter === 'all' || filter === 'transfers'
+      ? prisma.transfer.findMany({ where: { profileId, ...dateWhere }, include: { addressBook: true }, orderBy: { createdAt: 'desc' }, take: limit })
+      : [],
+    filter === 'all' || filter === 'swaps'
+      ? prisma.swap.findMany({ where: { profileId, status: 'COMPLETED', ...dateWhere }, orderBy: { createdAt: 'desc' }, take: limit })
+      : [],
   ]);
-  const items = [...orders.map(orderItem), ...transfers.map(transferItem)].sort((x, y) => y.at.localeCompare(x.at)).slice(0, limit);
+  const items = [...orders.map(orderItem), ...transfers.map(transferItem), ...swaps.map(swapItem)].sort((x, y) => y.at.localeCompare(x.at)).slice(0, limit);
   return { items, nextBefore: items.length === limit ? items[items.length - 1]!.at : null };
 }

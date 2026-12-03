@@ -18,6 +18,8 @@ export const PERMISSIONS = [
   { id: 'config.edit', label: 'Edit fees and routing' },
   { id: 'staff.manage', label: 'Manage staff and roles' },
   { id: 'reports.export', label: 'Export reports' },
+  { id: 'integrations.manage', label: 'Manage crypto integration and assets' },
+  { id: 'business.review', label: 'Review business profiles' },
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number]['id'];
 
@@ -31,7 +33,24 @@ export const DEFAULT_MATRIX: Record<Permission, StaffRole[]> = {
   'config.edit': ['OPERATIONS', 'FINANCE', 'ADMIN'],
   'staff.manage': ['ADMIN'],
   'reports.export': ['OPERATIONS', 'COMPLIANCE', 'FINANCE', 'ADMIN'],
+  'integrations.manage': ['ADMIN'],
+  'business.review': ['COMPLIANCE', 'ADMIN'],
 };
+
+/**
+ * Permissions added after a database was seeded get their default roles.
+ * Only permissions no role has yet: a matrix edited by staff is left alone.
+ */
+export async function ensureDefaultPermissions() {
+  const have = new Set((await prisma.rolePermission.findMany({ select: { permission: true }, distinct: ['permission'] })).map((r) => r.permission));
+  const data = Object.entries(DEFAULT_MATRIX)
+    .filter(([perm]) => !have.has(perm))
+    .flatMap(([permission, roles]) => roles.map((role) => ({ role, permission })));
+  if (data.length) {
+    await prisma.rolePermission.createMany({ data, skipDuplicates: true });
+    invalidatePermissions();
+  }
+}
 
 let cache: Map<StaffRole, Set<string>> | null = null;
 

@@ -7,7 +7,46 @@ export interface RoutingSettings {
   stickyPartner: boolean;
 }
 
+/** Custody integration (Vaultody). Secrets live in the environment, never here. */
+export interface CustodySettings {
+  /** Master switch: off hides wallets, deposits and withdrawals from customers. */
+  enabled: boolean;
+  /** `test` uses testnets (Nile, Sepolia, BSC testnet, Bitcoin testnet); `main` uses mainnets. */
+  networkType: 'test' | 'main';
+  /** The Vault to use. Empty: the first Vault of the network type. */
+  vaultId: string;
+  feePriority: 'slow' | 'standard' | 'fast';
+  /** Tron only: let Vaultody rent energy so TRC-20 sends burn almost no TRX. */
+  tronFeeOptimization: boolean;
+  /**
+   * Where withdrawals are sent from: each customer's own wallet address, or the
+   * platform hot wallet (a Vault Account the operations team keeps funded with gas).
+   */
+  withdrawalSource: 'user_wallet' | 'hot_wallet';
+  /** Vault Account used as the hot wallet. Created on first use when empty. */
+  hotAccountId: string;
+}
+
+export interface FeatureSettings {
+  wallets: boolean;
+  deposits: boolean;
+  withdrawals: boolean;
+  swap: boolean;
+  businessProfiles: boolean;
+}
+
+export interface SwapSettings {
+  /** Fee taken from the amount swapped, in percent. */
+  feePercent: number;
+  minUsd: number;
+  maxUsd: number;
+  quoteTtlSeconds: number;
+}
+
 export interface Settings {
+  custody: CustodySettings;
+  features: FeatureSettings;
+  swap: SwapSettings;
   routing: RoutingSettings;
   /** Withdrawals above this USD value wait for a staff approval. */
   manualApprovalUsd: number;
@@ -19,6 +58,17 @@ export const DEFAULT_SETTINGS: Settings = {
   routing: { rankBy: 'receive', minSuccess: 85, maxMarginGap: 0.5, stickyPartner: true },
   manualApprovalUsd: 5000,
   quoteTtlSeconds: 60,
+  custody: {
+    enabled: true,
+    networkType: 'test',
+    vaultId: '',
+    feePriority: 'standard',
+    tronFeeOptimization: false,
+    withdrawalSource: 'user_wallet',
+    hotAccountId: '',
+  },
+  features: { wallets: true, deposits: true, withdrawals: true, swap: true, businessProfiles: true },
+  swap: { feePercent: 0.5, minUsd: 1, maxUsd: 25_000, quoteTtlSeconds: 20 },
 };
 
 export async function getSetting<K extends keyof Settings>(key: K, db: Tx = prisma): Promise<Settings[K]> {

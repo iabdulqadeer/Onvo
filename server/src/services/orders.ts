@@ -4,7 +4,7 @@
  * realtime updates to the customer and to staff.
  */
 import { chain, partnerAdapter, screening, type PartnerEvent } from '../adapters/index.ts';
-import { prisma, type Order, type OrderStatus, type Tx } from '../db.ts';
+import { prisma, type Order, type OrderStatus, type Profile, type Tx } from '../db.ts';
 import { assetInfo, isValidAddress } from '../lib/assets.ts';
 import { ApiError, badRequest, conflict, forbidden, notFound } from '../lib/errors.ts';
 import { D } from '../lib/money.ts';
@@ -12,7 +12,8 @@ import { minutes, startOfDay } from '../lib/time.ts';
 import { hub } from '../realtime/hub.ts';
 import { audit, SYSTEM, type Actor } from './audit.ts';
 import { raiseAlert } from './compliance.ts';
-import { credit, debit, pushBalances } from './ledger.ts';
+import { credit, debit, pushBalances, type Holder } from './ledger.ts';
+import { assertActive } from './profiles.ts';
 import type { Offer } from './quotes.ts';
 import { serializeOrder } from './serialize.ts';
 import { toUsd } from './pricing.ts';
@@ -76,21 +77,40 @@ export async function transition(
   });
   if (!done) return false;
   await publishOrder(orderId);
-  if (done.destinationType === 'inapp') await pushBalances(done.userId);
+  if (done.destinationType === 'inapp') await pushBalances(holderOf(done));
+  if (to === 'CRYPTO_SENT' && done.side === 'BUY' && done.destinationType === 'inapp' && extra.txHash) await simulateDelivery(orderId);
   return true;
+}
+
+const holderOf = (o: Pick<Order, 'userId' | 'profileId'>): Holder => ({ userId: o.userId, profileId: o.profileId });
+
+/**
+ * Simulated custody only: the partner's coins arrive at the customer's wallet
+ * address as deposit webhooks, as they would on-chain.
+ */
+async function simulateDelivery(orderId: string) {
+  const { custodyProvider, simCustody } = await import('./custody.ts');
+  if (custodyProvider() !== simCustody) return;
+  const o = await prisma.order.findUniqueOrThrow({ where: { id: orderId }, include: { profile: true } });
+  if (!o.destinationAddress || !o.txHash || !o.profile.custodyAccountId) return;
+  simCustody.simulateDeposit({ accountId: o.profile.custodyAccountId, address: o.destinationAddress, asset: o.asset, amount: o.cryptoAmount.toString(), txHash: o.txHash });
 }
 
 /** Ledger and treasury effects of reaching a status. */
 async function applyEffects(tx: Tx, o: Order, to: OrderStatus) {
   if (o.side === 'BUY' && to === 'COMPLETED' && o.destinationType === 'inapp') {
-    await credit(tx, o.userId, o.asset, o.cryptoAmount, 'order_credit', o.id);
-    // Coins landed on the user's deposit address and are swept to the hot wallet.
-    await tx.treasuryAsset.updateMany({ where: { asset: o.asset }, data: { hot: { increment: o.cryptoAmount } } });
+    // The deposit webhook may already have credited these coins; never both.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${o.id}))`;
+    const delivered = await tx.transfer.findFirst({ where: { orderId: o.id, direction: 'IN', status: 'COMPLETED' } });
+    if (!delivered) {
+      await credit(tx, holderOf(o), o.asset, o.cryptoAmount, 'order_credit', o.id);
+      await tx.treasuryAsset.updateMany({ where: { asset: o.asset }, data: { hot: { increment: o.cryptoAmount } } });
+    }
   }
   if (o.side === 'SELL' && o.destinationType === 'inapp' && (to === 'FAILED' || to === 'REFUNDED' || to === 'CANCELLED')) {
     const debited = await tx.ledgerEntry.findFirst({ where: { refId: o.id, kind: 'order_debit' } });
     const reversed = await tx.ledgerEntry.findFirst({ where: { refId: o.id, kind: 'order_reversal' } });
-    if (debited && !reversed) await credit(tx, o.userId, o.asset, o.cryptoAmount, 'order_reversal', o.id);
+    if (debited && !reversed) await credit(tx, holderOf(o), o.asset, o.cryptoAmount, 'order_reversal', o.id);
   }
 }
 
@@ -109,8 +129,10 @@ export interface CreateOrderInput {
   paymentMethod?: string;
 }
 
-export async function createOrder(userId: string, input: CreateOrderInput) {
+export async function createOrder(userId: string, profile: Profile, input: CreateOrderInput) {
   const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+  if (profile.userId !== userId) throw notFound('Profile');
+  assertActive(profile);
   if (user.status === 'FROZEN') throw forbidden('Your account is frozen. Contact support.', 'account_frozen');
   if (!user.emailVerifiedAt) throw forbidden('Verify your email first.', 'email_unverified');
 
@@ -160,7 +182,9 @@ export async function createOrder(userId: string, input: CreateOrderInput) {
       }
       walletAddress = addr;
     } else {
-      walletAddress = (await ensureDepositAddress(userId, a.network)).address;
+      // In-app: the partner sends the coins to the customer's own wallet address (made now if needed).
+      const { createWallet } = await import('./wallets.ts');
+      walletAddress = (await createWallet(user, profile, { asset: a.code }, { auto: true })).address;
     }
   }
 
@@ -178,6 +202,7 @@ export async function createOrder(userId: string, input: CreateOrderInput) {
       data: {
         id,
         userId,
+        profileId: profile.id,
         side: quote.side,
         fiatCurrency: quote.fiatCurrency,
         fiatAmount: quote.side === 'BUY' ? quote.fiatAmount : D(offer.receive),
@@ -200,7 +225,7 @@ export async function createOrder(userId: string, input: CreateOrderInput) {
         ? `Quote locked at ${cryptoAmount.toLocaleString('en-US', { minimumFractionDigits: a.decimals })} ${a.coin}`
         : `Quote locked at ${offer.receive.toLocaleString('en-US', { minimumFractionDigits: 2 })} ${quote.fiatCurrency}`;
     await tx.orderEvent.create({ data: { orderId: id, to: 'CREATED', source: 'api', detail: lockDetail } });
-    if (quote.side === 'SELL' && usesWallet) await debit(tx, userId, quote.asset, cryptoAmount, 'order_debit', id);
+    if (quote.side === 'SELL' && usesWallet) await debit(tx, { userId, profileId: profile.id }, quote.asset, cryptoAmount, 'order_debit', id);
     // A quote can only be used once.
     await tx.quote.update({ where: { id: quote.id }, data: { expiresAt: new Date() } });
     return o;
@@ -233,7 +258,7 @@ export async function createOrder(userId: string, input: CreateOrderInput) {
       await partnerAdapter(partner).notifyDeposit?.(ref.partnerOrderId, txHash);
       await publishOrder(order.id);
     }
-    if (order.side === 'SELL' && order.destinationType === 'inapp') await pushBalances(userId);
+    if (order.side === 'SELL' && order.destinationType === 'inapp') await pushBalances({ userId, profileId: profile.id });
   } catch (err) {
     await transition(order.id, 'FAILED', 'system', `Partner refused the order: ${(err as Error).message}`, { failureReason: 'Partner unavailable' });
     throw new ApiError(502, 'partner_error', 'The partner could not take this order. Try another offer.');
@@ -245,17 +270,6 @@ export async function getOrder(id: string) {
   const o = await prisma.order.findUnique({ where: { id }, include: { partner: true, events: { orderBy: { createdAt: 'asc' } } } });
   if (!o) throw notFound('Order');
   return serializeOrder(o);
-}
-
-export async function ensureDepositAddress(userId: string, network: ReturnType<typeof assetInfo>['network']) {
-  const existing = await prisma.depositAddress.findUnique({ where: { userId_network: { userId, network } } });
-  if (existing) return existing;
-  const address = await chain.depositAddress(network, `user:${userId}`);
-  return prisma.depositAddress.upsert({
-    where: { userId_network: { userId, network } },
-    create: { userId, network, address },
-    update: {},
-  });
 }
 
 /** The user says they sent coins from their own wallet (sell). */
@@ -310,6 +324,24 @@ export async function handlePartnerEvent(partnerId: string, e: PartnerEvent) {
       break;
   }
   return { ok: true };
+}
+
+/** The custody provider saw the buy's coins arrive in the customer's wallet. */
+export async function completeBuyFromDeposit(orderId: string, txHash: string) {
+  const o = await prisma.order.findUnique({ where: { id: orderId } });
+  if (!o || o.status === 'COMPLETED') return;
+  if (o.status === 'PAYMENT_CONFIRMED' || o.status === 'NEEDS_REVIEW') await transition(o.id, 'CRYPTO_SENT', 'system', 'Coins arrived in the wallet', o.txHash ? {} : { txHash });
+  await transition(o.id, 'COMPLETED', 'system', 'Deposit confirmed in the wallet');
+}
+
+/**
+ * The partner-delivery chain watcher: confirms buys sent to outside wallets.
+ * Coins arriving in Onvo wallets come through the custody provider's webhooks.
+ */
+export function wireChainEvents() {
+  chain.onEvent((e) => {
+    if (e.type === 'tx_confirmed') handleTxConfirmed(e.txHash).catch((err) => console.error('[chain]', err));
+  });
 }
 
 /** On-chain confirmation of a buy delivery. */

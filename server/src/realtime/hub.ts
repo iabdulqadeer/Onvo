@@ -53,6 +53,12 @@ class Hub {
     this.publish('staff', type, data);
   }
 
+  /** Everyone connected: public price room and staff (e.g. a feature was switched on or off). */
+  broadcast(type: string, data: unknown) {
+    this.publish('prices', type, data);
+    this.publish('staff', type, data);
+  }
+
   /** Observe every published message (used by tests). */
   subscribe(l: Listener) {
     this.listeners.add(l);

@@ -21,8 +21,8 @@ async function runReconciliation(): Promise<ReconRow[]> {
   // Wallet balances vs ledger: every Balance row must equal the sum of its entries.
   const mismatches = await prisma.$queryRaw<{ n: bigint }[]>`
     SELECT COUNT(*)::bigint AS n FROM "Balance" b
-    LEFT JOIN (SELECT "userId", asset, SUM(amount) AS s FROM "LedgerEntry" GROUP BY "userId", asset) l
-      ON l."userId" = b."userId" AND l.asset = b.asset
+    LEFT JOIN (SELECT "profileId", asset, SUM(amount) AS s FROM "LedgerEntry" GROUP BY "profileId", asset) l
+      ON l."profileId" = b."profileId" AND l.asset = b.asset
     WHERE b.amount <> COALESCE(l.s, 0)`;
   const gaps = await prisma.order.count({ where: { status: 'NEEDS_REVIEW' } });
   const unmatched = await prisma.transfer.count({ where: { direction: 'IN', status: { notIn: ['COMPLETED'] } } });

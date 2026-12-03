@@ -77,6 +77,8 @@ async function main() {
     'config.edit': ['OPERATIONS', 'FINANCE', 'ADMIN'],
     'staff.manage': ['ADMIN'],
     'reports.export': ['OPERATIONS', 'COMPLIANCE', 'FINANCE', 'ADMIN'],
+    'integrations.manage': ['ADMIN'],
+    'business.review': ['COMPLIANCE', 'ADMIN'],
   };
   await prisma.rolePermission.createMany({
     data: Object.entries(MATRIX).flatMap(([permission, roles]) => roles.map((role) => ({ role: role as never, permission }))),
@@ -193,6 +195,8 @@ async function main() {
   }
 
   const users: Record<string, string> = {};
+  /** Personal profile id by user id. */
+  const profiles: Record<string, string> = {};
   for (const c of customers) {
     const u = await prisma.user.create({
       data: {
@@ -213,6 +217,8 @@ async function main() {
       },
     });
     users[c.email] = u.id;
+    const pr = await prisma.profile.create({ data: { userId: u.id, type: 'PERSONAL', name: c.name, createdAt: at(c.joined * DAY) } });
+    profiles[u.id] = pr.id;
     if (c.kyc !== 'NOT_STARTED') {
       await prisma.kycCheck.create({
         data: {
@@ -229,6 +235,7 @@ async function main() {
     }
   }
   const U = (email: string) => users[email]!;
+  const P = (email: string) => profiles[U(email)]!;
 
   // Paolo's devices, from the design.
   await prisma.session.createMany({
@@ -239,28 +246,76 @@ async function main() {
   });
 
   // ───────── Ledger helpers ─────────
-  async function credit(userId: string, asset: string, amount: number, kind: string, refId: string | null, when: Date) {
-    await prisma.ledgerEntry.create({ data: { userId, asset, amount, kind, refId, createdAt: when } });
-    await prisma.balance.upsert({ where: { userId_asset: { userId, asset } }, create: { userId, asset, amount }, update: { amount: { increment: amount } } });
+  async function credit(userId: string, asset: string, amount: number, kind: string, refId: string | null, when: Date, profileId = profiles[userId]!) {
+    await prisma.ledgerEntry.create({ data: { userId, profileId, asset, amount, kind, refId, createdAt: when } });
+    await prisma.balance.upsert({ where: { profileId_asset: { profileId, asset } }, create: { userId, profileId, asset, amount }, update: { amount: { increment: amount } } });
   }
-  async function debit(userId: string, asset: string, amount: number, kind: string, refId: string | null, when: Date) {
-    await prisma.ledgerEntry.create({ data: { userId, asset, amount: -amount, kind, refId, createdAt: when } });
-    await prisma.balance.upsert({ where: { userId_asset: { userId, asset } }, create: { userId, asset, amount: -amount }, update: { amount: { decrement: amount } } });
+  async function debit(userId: string, asset: string, amount: number, kind: string, refId: string | null, when: Date, profileId = profiles[userId]!) {
+    await prisma.ledgerEntry.create({ data: { userId, profileId, asset, amount: -amount, kind, refId, createdAt: when } });
+    await prisma.balance.upsert({ where: { profileId_asset: { profileId, asset } }, create: { userId, profileId, asset, amount: -amount }, update: { amount: { decrement: amount } } });
   }
   async function deposit(email: string, asset: string, amount: number, when: Date) {
     const network = asset === 'BTC' ? 'BTC' : asset.split('_')[1]!;
     const t = await prisma.transfer.create({
-      data: { userId: U(email), direction: 'IN', asset, amount, usdValue: asset === 'BTC' ? amount * BTC_USD : amount, address: addr(network, `ext:${email}:${when.getTime()}`), status: 'COMPLETED', txHash: hash(`dep:${email}:${when.getTime()}`), createdAt: when },
+      data: { userId: U(email), profileId: P(email), direction: 'IN', asset, amount, usdValue: asset === 'BTC' ? amount * BTC_USD : amount, address: addr(network, `ext:${email}:${when.getTime()}`), status: 'COMPLETED', txHash: hash(`dep:${email}:${when.getTime()}`), createdAt: when },
     });
     await credit(U(email), asset, amount, 'deposit', t.id, when);
   }
 
-  // Deposit addresses for wallet users.
-  for (const email of ['a.mensah@example.com', 'p.reyes@example.com', 'l.novak@example.com', 'm.dube@example.com']) {
-    for (const network of ['TRC20', 'ERC20', 'BTC']) {
-      await prisma.depositAddress.create({ data: { userId: U(email), network, address: addr(network, `user:${U(email)}`) } });
+  // Wallets for wallet users, in the simulated custody provider's test Vault.
+  const CTX = 'simulator:test:default';
+  const WALLET_CHAIN: Record<string, [string, string, string]> = {
+    USDT_TRC20: ['TRC20', 'tron', 'nile'],
+    USDT_ERC20: ['ERC20', 'ethereum', 'sepolia'],
+    USDC_ERC20: ['ERC20', 'ethereum', 'sepolia'],
+    BTC: ['BTC', 'bitcoin', 'testnet'],
+    TRX: ['TRC20', 'tron', 'nile'],
+  };
+  async function wallets(userId: string, profileId: string, list: [string, string][], when: Date) {
+    await prisma.profile.update({ where: { id: profileId }, data: { custodyAccountId: `sim-va-${hash(profileId).slice(0, 16)}`, custodyProvider: CTX } });
+    for (const [asset, label] of list) {
+      const [network, blockchain, chainNet] = WALLET_CHAIN[asset]!;
+      // Personal wallets keep the address the orders below were delivered to.
+      const seed = profileId === profiles[userId] ? `user:${userId}` : `profile:${profileId}`;
+      await prisma.wallet.create({ data: { userId, profileId, asset, label, address: addr(network, seed), provider: CTX, blockchain, network: chainNet, createdAt: when } });
     }
   }
+  await wallets(U('a.mensah@example.com'), P('a.mensah@example.com'), [['USDT_TRC20', 'Everyday USDT'], ['USDT_ERC20', 'USDT on Ethereum'], ['BTC', 'Savings']], at(170 * DAY));
+  await wallets(U('p.reyes@example.com'), P('p.reyes@example.com'), [['USDT_TRC20', 'Spending'], ['USDC_ERC20', 'USDC'], ['BTC', 'Long term']], at(260 * DAY));
+  await wallets(U('l.novak@example.com'), P('l.novak@example.com'), [['USDT_TRC20', 'Main']], at(300 * DAY));
+  await wallets(U('m.dube@example.com'), P('m.dube@example.com'), [['BTC', 'Bitcoin']], at(290 * DAY));
+
+  // Business profiles: Amara's is approved and funded; Paolo's waits for review.
+  const amaraBiz = await prisma.profile.create({
+    data: {
+      userId: U('a.mensah@example.com'),
+      type: 'BUSINESS',
+      name: 'Mensah Trading Ltd',
+      businessName: 'Mensah Trading Ltd',
+      registrationNumber: 'CS123456789',
+      businessCountry: 'GH',
+      businessType: 'Import and export',
+      website: 'https://mensah-trading.example.com',
+      status: 'ACTIVE',
+      reviewNote: 'Registration checked against the company registry.',
+      reviewedAt: at(60 * DAY),
+      createdAt: at(62 * DAY),
+    },
+  });
+  await wallets(U('a.mensah@example.com'), amaraBiz.id, [['USDT_TRC20', 'Supplier payments'], ['TRX', 'Gas']], at(59 * DAY));
+  await prisma.profile.create({
+    data: {
+      userId: U('p.reyes@example.com'),
+      type: 'BUSINESS',
+      name: 'Reyes Design Studio',
+      businessName: 'Reyes Design Studio',
+      registrationNumber: 'PH-2024-88231',
+      businessCountry: 'PH',
+      businessType: 'Design agency',
+      status: 'PENDING_REVIEW',
+      createdAt: at(3 * H),
+    },
+  });
 
   // ───────── Orders ─────────
   interface OrderSeed {
@@ -310,7 +365,7 @@ async function main() {
       data: {
         id,
         number: o.num,
-        userId: U(o.email),
+        userId: U(o.email), profileId: P(o.email),
         side: o.side,
         status: o.status,
         fiatCurrency: o.fiat,
@@ -481,9 +536,26 @@ async function main() {
 
   // Amara sent 100 USDT to her Ledger.
   const sent = await prisma.transfer.create({
-    data: { userId: U(amara), direction: 'OUT', asset: 'USDT_TRC20', amount: 100, networkFee: 1, usdValue: 100, address: ledgerAddr.address, addressBookId: ledgerAddr.id, status: 'COMPLETED', txHash: hash('amara-send'), createdAt: at(15 * DAY) },
+    data: { userId: U(amara), profileId: P(amara), direction: 'OUT', asset: 'USDT_TRC20', amount: 100, networkFee: 1, usdValue: 100, address: ledgerAddr.address, addressBookId: ledgerAddr.id, status: 'COMPLETED', txHash: hash('amara-send'), createdAt: at(15 * DAY) },
   });
   await debit(U(amara), 'USDT_TRC20', 101, 'withdrawal', sent.id, at(15 * DAY));
+
+  // Mensah Trading's float: customer payments in, one swap to TRX for gas.
+  {
+    const biz = (await prisma.profile.findUniqueOrThrow({ where: { userId_type: { userId: U(amara), type: 'BUSINESS' } } })).id;
+    const bizAddr = (await prisma.wallet.findFirstOrThrow({ where: { profileId: biz, asset: 'USDT_TRC20' } })).address;
+    for (const [amount, ago] of [[8200, 40 * DAY], [5350, 9 * DAY]] as const) {
+      const t = await prisma.transfer.create({
+        data: { userId: U(amara), profileId: biz, direction: 'IN', asset: 'USDT_TRC20', amount, usdValue: amount, address: bizAddr, status: 'COMPLETED', txHash: hash(`biz:${ago}`), confirmations: 19, createdAt: at(ago) },
+      });
+      await credit(U(amara), 'USDT_TRC20', amount, 'deposit', t.id, at(ago), biz);
+    }
+    const sw = await prisma.swap.create({
+      data: { userId: U(amara), profileId: biz, fromAsset: 'USDT_TRC20', toAsset: 'TRX', fromAmount: 50, toAmount: 199.0, rate: 3.98, feePercent: 0.5, feeAmount: 0.25, usdValue: 50, status: 'COMPLETED', priceSource: 'simulated', expiresAt: at(5 * DAY - 20_000), executedAt: at(5 * DAY), createdAt: at(5 * DAY) },
+    });
+    await debit(U(amara), 'USDT_TRC20', 50, 'swap_out', sw.id, at(5 * DAY), biz);
+    await credit(U(amara), 'TRX', 199, 'swap_in', sw.id, at(5 * DAY), biz);
+  }
 
   // Paolo's balances.
   await deposit(paolo, 'BTC', 0.012, at(50 * DAY));
@@ -493,7 +565,7 @@ async function main() {
   async function pendingWithdrawal(email: string, asset: string, amount: number, entry: { id: string; address: string }, risk: 'LOW' | 'MEDIUM', ago: number) {
     const fee = asset === 'BTC' ? 0.00002 : asset.endsWith('ERC20') ? 4.5 : 1;
     const t = await prisma.transfer.create({
-      data: { userId: U(email), direction: 'OUT', asset, amount, networkFee: fee, usdValue: asset === 'BTC' ? amount * BTC_USD : amount, address: entry.address, addressBookId: entry.id, status: 'PENDING_APPROVAL', risk, createdAt: at(ago) },
+      data: { userId: U(email), profileId: P(email), direction: 'OUT', asset, amount, networkFee: fee, usdValue: asset === 'BTC' ? amount * BTC_USD : amount, address: entry.address, addressBookId: entry.id, status: 'PENDING_APPROVAL', risk, createdAt: at(ago) },
     });
     await debit(U(email), asset, amount + fee, 'withdrawal', t.id, at(ago));
     return t;

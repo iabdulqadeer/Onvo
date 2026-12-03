@@ -14,12 +14,12 @@ export async function getApp() {
   return app;
 }
 
-export async function api<T = any>(method: string, url: string, opts: { token?: string; body?: unknown } = {}) {
+export async function api<T = any>(method: string, url: string, opts: { token?: string; body?: unknown; headers?: Record<string, string> } = {}) {
   const a = await getApp();
   const res = await a.inject({
     method: method as 'GET',
     url,
-    headers: { ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}), ...(opts.body ? { 'content-type': 'application/json' } : {}) },
+    headers: { ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}), ...(opts.body ? { 'content-type': 'application/json' } : {}), ...opts.headers },
     payload: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   let json: any;

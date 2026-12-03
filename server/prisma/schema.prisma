@@ -49,18 +49,20 @@ model User {
   createdAt              DateTime   @default(now())
   updatedAt              DateTime   @updatedAt
 
-  sessions        Session[]
-  kycChecks       KycCheck[]
-  balances        Balance[]
-  ledger          LedgerEntry[]
-  depositAddrs    DepositAddress[]
-  addressBook     AddressBookEntry[]
-  orders          Order[]
-  transfers       Transfer[]
-  quotes          Quote[]
-  notes           Note[]
-  alerts          ComplianceAlert[]
-  payoutAccounts  PayoutAccount[]
+  sessions       Session[]
+  kycChecks      KycCheck[]
+  profiles       Profile[]
+  balances       Balance[]
+  ledger         LedgerEntry[]
+  wallets        Wallet[]
+  swaps          Swap[]
+  addressBook    AddressBookEntry[]
+  orders         Order[]
+  transfers      Transfer[]
+  quotes         Quote[]
+  notes          Note[]
+  alerts         ComplianceAlert[]
+  payoutAccounts PayoutAccount[]
 }
 
 /// Refresh-token session for a customer or a staff member.
@@ -119,55 +121,186 @@ model KycCheck {
 }
 
 model PayoutAccount {
-  id       String  @id @default(cuid())
+  id       String @id @default(cuid())
   userId   String
   method   String // bank | card
   label    String
   detail   String
   currency String
-  user     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+// ───────────────────────────── Profiles ─────────────────────────────
+
+enum ProfileType {
+  PERSONAL
+  BUSINESS
+}
+
+enum ProfileStatus {
+  ACTIVE
+  PENDING_REVIEW
+  REJECTED
+}
+
+/// A customer has one personal profile and may add one business profile.
+/// Each profile has its own wallets, balances, orders and history.
+model Profile {
+  id                 String        @id @default(cuid())
+  userId             String
+  type               ProfileType
+  name               String
+  businessName       String?
+  registrationNumber String?
+  businessCountry    String?
+  businessType       String?
+  website            String?
+  status             ProfileStatus @default(ACTIVE)
+  reviewNote         String?
+  reviewedAt         DateTime?
+  /// The custody provider's account for this profile (a Vaultody Vault Account).
+  custodyAccountId   String?
+  custodyProvider    String?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  balances  Balance[]
+  ledger    LedgerEntry[]
+  wallets   Wallet[]
+  orders    Order[]
+  transfers Transfer[]
+  swaps     Swap[]
+
+  @@unique([userId, type])
 }
 
 // ───────────────────────────── Wallet ─────────────────────────────
 
 model Balance {
+  profileId String
   userId    String
   asset     String
   amount    Decimal  @default(0) @db.Decimal(30, 8)
   updatedAt DateTime @updatedAt
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@id([userId, asset])
+  @@id([profileId, asset])
+  @@index([userId])
 }
 
 /// Append-only double-entry style ledger. A balance is the sum of its entries.
 model LedgerEntry {
   id        String   @id @default(cuid())
   userId    String
+  profileId String
   asset     String
   amount    Decimal  @db.Decimal(30, 8)
-  kind      String // order_credit | order_debit | deposit | withdrawal | withdrawal_reversal | adjustment
+  kind      String // order_credit | order_debit | deposit | withdrawal | withdrawal_reversal | swap_in | swap_out | adjustment
   refId     String?
   createdAt DateTime @default(now())
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
   @@index([userId, asset])
+  @@index([profileId, asset])
 }
 
-model DepositAddress {
-  id        String   @id @default(cuid())
-  userId    String
-  network   String // TRC20 | ERC20 | BEP20 | BTC
-  address   String   @unique
-  createdAt DateTime @default(now())
+/// A labelled wallet: one per profile and asset (coin + network), with a
+/// deposit address from the custody provider. On account-based chains the
+/// wallets of one profile share the chain's address.
+model Wallet {
+  id         String   @id @default(cuid())
+  profileId  String
+  userId     String
+  asset      String
+  label      String
+  address    String
+  /// Custody context the address belongs to (provider:networkType:vault), and the
+  /// blockchain and network as the provider names them.
+  provider   String
+  blockchain String
+  network    String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  profile   Profile    @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transfers Transfer[]
 
-  @@unique([userId, network])
+  /// One wallet per profile, asset and custody context (provider:networkType:vault).
+  @@unique([profileId, asset, provider])
+  @@index([address])
+}
+
+/// Per-asset switches and custody mapping, editable in the admin.
+model CryptoAsset {
+  code                String   @id
+  enabled             Boolean  @default(true)
+  walletsEnabled      Boolean  @default(true)
+  depositsEnabled     Boolean  @default(true)
+  withdrawalsEnabled  Boolean  @default(true)
+  swapEnabled         Boolean  @default(true)
+  /// Smallest withdrawal, in units of the asset.
+  minWithdrawal       Decimal  @default(0) @db.Decimal(30, 8)
+  /// Fee charged to the customer per withdrawal, in units of the asset.
+  withdrawalFee       Decimal  @db.Decimal(30, 8)
+  /// Provider asset IDs, filled by "Sync assets": one for main networks, one for test networks.
+  providerAssetIdMain String?
+  providerAssetIdTest String?
+  sortOrder           Int      @default(0)
+  updatedAt           DateTime @updatedAt
+}
+
+enum SwapStatus {
+  QUOTED
+  COMPLETED
+  EXPIRED
+}
+
+model Swap {
+  id          String     @id @default(cuid())
+  userId      String
+  profileId   String
+  fromAsset   String
+  toAsset     String
+  fromAmount  Decimal    @db.Decimal(30, 8)
+  toAmount    Decimal    @db.Decimal(30, 8)
+  /// Units of toAsset per unit of fromAsset, after the fee.
+  rate        Decimal    @db.Decimal(30, 12)
+  feePercent  Decimal    @db.Decimal(10, 4)
+  feeAmount   Decimal    @db.Decimal(30, 8)
+  usdValue    Decimal    @db.Decimal(30, 8)
+  status      SwapStatus @default(QUOTED)
+  priceSource String
+  expiresAt   DateTime
+  executedAt  DateTime?
+  createdAt   DateTime   @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId, createdAt])
+  @@index([status, createdAt])
+}
+
+/// Incoming provider webhooks, kept for idempotency and support.
+model WebhookEvent {
+  id          String    @id @default(cuid())
+  provider    String
+  key         String    @unique
+  event       String
+  payload     Json
+  error       String?
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime?
+
+  @@index([provider, receivedAt])
 }
 
 model AddressBookEntry {
@@ -207,28 +340,43 @@ enum Risk {
 }
 
 model Transfer {
-  id            String            @id @default(cuid())
-  userId        String
-  direction     TransferDirection
-  asset         String
-  amount        Decimal           @db.Decimal(30, 8)
-  networkFee    Decimal           @default(0) @db.Decimal(30, 8)
-  usdValue      Decimal           @default(0) @db.Decimal(30, 8)
-  address       String
-  addressBookId String?
-  status        TransferStatus
-  risk          Risk              @default(LOW)
-  txHash        String?
-  decidedById   String?
-  decidedAt     DateTime?
-  createdAt     DateTime          @default(now())
-  updatedAt     DateTime          @updatedAt
+  id                String            @id @default(cuid())
+  userId            String
+  profileId         String
+  walletId          String?
+  /// Incoming: the buy order these coins delivered, when they match one.
+  orderId           String?
+  direction         TransferDirection
+  asset             String
+  amount            Decimal           @db.Decimal(30, 8)
+  networkFee        Decimal           @default(0) @db.Decimal(30, 8)
+  usdValue          Decimal           @default(0) @db.Decimal(30, 8)
+  address           String
+  addressBookId     String?
+  status            TransferStatus
+  risk              Risk              @default(LOW)
+  txHash            String?
+  /// Provider transaction request (outgoing) and its last known status.
+  providerRequestId String?           @unique
+  providerStatus    String?
+  failedReason      String?
+  /// Incoming: confirmations so far / needed.
+  confirmations     Int?
+  decidedById       String?
+  decidedAt         DateTime?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
 
   user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  profile     Profile           @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  wallet      Wallet?           @relation(fields: [walletId], references: [id], onDelete: SetNull)
   addressBook AddressBookEntry? @relation(fields: [addressBookId], references: [id], onDelete: SetNull)
   decidedBy   Staff?            @relation(fields: [decidedById], references: [id])
 
+  @@unique([direction, txHash, address, asset])
   @@index([userId, createdAt])
+  @@index([profileId, createdAt])
+  @@index([orderId])
   @@index([status])
 }
 
@@ -243,10 +391,10 @@ model TreasuryAsset {
 }
 
 model Reconciliation {
-  id       String   @id @default(cuid())
-  ranAt    DateTime @default(now())
-  ranBy    String
-  results  Json
+  id      String   @id @default(cuid())
+  ranAt   DateTime @default(now())
+  ranBy   String
+  results Json
 }
 
 // ───────────────────────────── Trading ─────────────────────────────
@@ -335,6 +483,7 @@ model Order {
   id                 String      @id // R-20417
   number             Int         @unique @default(autoincrement())
   userId             String
+  profileId          String
   side               Side
   status             OrderStatus @default(CREATED)
   fiatCurrency       String
@@ -360,6 +509,7 @@ model Order {
   updatedAt          DateTime    @updatedAt
 
   user    User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  profile Profile      @relation(fields: [profileId], references: [id], onDelete: Cascade)
   partner Partner      @relation(fields: [partnerId], references: [id])
   events  OrderEvent[]
   notes   Note[]

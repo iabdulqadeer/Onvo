@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { profileOf } from '../services/profiles.ts';
 import { optionalUser, requireUser } from '../auth/guards.ts';
 import { prisma } from '../db.ts';
 import { ASSET_CODES, FIAT } from '../lib/assets.ts';
@@ -44,11 +45,12 @@ export async function tradeRoutes(app: FastifyInstance) {
       }),
       req.body,
     );
-    return { order: withCustomerStatus(await createOrder(req.user!.id, body)) };
+    return { order: withCustomerStatus(await createOrder(req.user!.id, await profileOf(req), body)) };
   });
 
   app.get('/orders', { preHandler: requireUser({ verified: false }) }, async (req) => {
-    const rows = await prisma.order.findMany({ where: { userId: req.user!.id }, include: { partner: true }, orderBy: { createdAt: 'desc' }, take: 50 });
+    const profile = await profileOf(req);
+    const rows = await prisma.order.findMany({ where: { userId: req.user!.id, profileId: profile.id }, include: { partner: true }, orderBy: { createdAt: 'desc' }, take: 50 });
     return { orders: rows.map((o) => withCustomerStatus(serializeOrder(o))) };
   });
 

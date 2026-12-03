@@ -1,6 +1,7 @@
 import type { Order, OrderEvent, Partner, Transfer, User } from '../db.ts';
 import { chain } from '../adapters/index.ts';
 import { assetInfo } from '../lib/assets.ts';
+import { custodyProvider } from './custody.ts';
 import { countryName } from '../lib/countries.ts';
 
 export function serializeOrder(o: Order & { partner?: Pick<Partner, 'id' | 'name'>; events?: OrderEvent[] }) {
@@ -38,6 +39,11 @@ export function serializeOrder(o: Order & { partner?: Pick<Partner, 'id' | 'name
   };
 }
 
+function transferExplorer(a: ReturnType<typeof assetInfo>, txHash: string) {
+  const p = custodyProvider();
+  return p ? p.explorerUrl(a, txHash) : chain.explorerUrl(a.network, txHash);
+}
+
 export function serializeEvent(e: OrderEvent) {
   return { id: e.id, from: e.from, to: e.to, source: e.source, detail: e.detail, at: e.createdAt.toISOString() };
 }
@@ -57,8 +63,15 @@ export function serializeTransfer(t: Transfer & { user?: Pick<User, 'id' | 'emai
     label: t.addressBook?.label ?? null,
     status: t.status,
     risk: t.risk,
-    txHash: t.txHash,
-    explorerUrl: t.txHash ? chain.explorerUrl(a.network, t.txHash) : null,
+    profileId: t.profileId,
+    walletId: t.walletId,
+    orderId: t.orderId,
+    internal: t.providerStatus === 'internal',
+    providerStatus: t.providerStatus,
+    confirmations: t.confirmations,
+    failedReason: t.failedReason,
+    txHash: t.providerStatus === 'internal' ? null : t.txHash,
+    explorerUrl: t.txHash && t.providerStatus !== 'internal' ? transferExplorer(a, t.txHash) : null,
     createdAt: t.createdAt.toISOString(),
     updatedAt: t.updatedAt.toISOString(),
     user: t.user ? { id: t.user.id, email: t.user.email } : undefined,

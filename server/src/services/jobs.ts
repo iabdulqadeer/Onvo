@@ -7,6 +7,9 @@ import { chain } from '../adapters/index.ts';
 import { minutes } from '../lib/time.ts';
 import { createOrder, flagStuckOrders, transition } from './orders.ts';
 import { tick } from './pricing.ts';
+import { ensurePersonalProfile } from './profiles.ts';
+import { custodyProvider, syncAssets } from './custody.ts';
+import { syncOpenWithdrawals } from './transfers.ts';
 import { buildQuote } from './quotes.ts';
 
 const intervals: NodeJS.Timeout[] = [];
@@ -37,7 +40,8 @@ export async function simulatedCustomerOrder() {
   const amount = Math.round(usd * fxRate(fiat)) + (r < 0.06 ? 0.66 : r < 0.1 ? 0.13 : 0);
   const quote = await buildQuote({ side: 'BUY', fiatCurrency: fiat, fiatAmount: amount, asset: asset.code, country: u.country, destination: 'external', userId: u.id });
   const best = quote.offers[0]!;
-  await createOrder(u.id, { quoteId: quote.id, partnerId: best.partnerId, destination: 'external', address: simAddress(asset.network, `ext:${u.id}`) });
+  const profile = await ensurePersonalProfile(u);
+  await createOrder(u.id, profile, { quoteId: quote.id, partnerId: best.partnerId, destination: 'external', address: simAddress(asset.network, `ext:${u.id}`) });
 }
 
 /** Checkout links expire: unpaid buys are cancelled after 30 minutes. */
@@ -66,6 +70,12 @@ export function startJobs() {
   every(3000, tick);
   every(30_000, flagStuckOrders);
   every(60_000, expireUnpaidOrders);
+  // Custody: catch up on withdrawals whose webhook was missed, and refresh live prices.
+  every(30_000, syncOpenWithdrawals);
+  if (custodyProvider()?.live) {
+    syncAssets().catch((err) => console.error('[job] asset sync', err));
+    every(60_000, syncAssets);
+  }
   if (config.SIM_BACKGROUND_ORDERS_SECONDS > 0) every(config.SIM_BACKGROUND_ORDERS_SECONDS * 1000, () => simulatedCustomerOrder().catch(() => undefined));
 }
 

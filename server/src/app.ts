@@ -10,6 +10,7 @@ import { ApiError } from './lib/errors.ts';
 import { socketRoutes } from './realtime/socket.ts';
 import { adminAuthRoutes } from './routes/admin/auth.ts';
 import { adminComplianceRoutes } from './routes/admin/compliance.ts';
+import { adminCustodyRoutes } from './routes/admin/custody.ts';
 import { adminConfigRoutes } from './routes/admin/config.ts';
 import { adminOpsRoutes } from './routes/admin/ops.ts';
 import { adminStaffRoutes } from './routes/admin/staff.ts';
@@ -21,8 +22,10 @@ import { publicRoutes } from './routes/public.ts';
 import { tradeRoutes } from './routes/trade.ts';
 import { walletRoutes } from './routes/wallet.ts';
 import { webhookRoutes } from './routes/webhooks.ts';
+import { ensureAssetRows, ensureTreasuryRows } from './services/custody.ts';
 import { wireKycEvents } from './services/kyc.ts';
-import { wireChainEvents } from './services/transfers.ts';
+import { ensureDefaultPermissions } from './services/permissions.ts';
+import { wireChainEvents } from './services/orders.ts';
 
 let wired = false;
 
@@ -75,12 +78,17 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
   await app.register(adminWalletRoutes, { prefix: '/admin/v1' });
   await app.register(adminComplianceRoutes, { prefix: '/admin/v1' });
   await app.register(adminStaffRoutes, { prefix: '/admin/v1' });
+  await app.register(adminCustodyRoutes, { prefix: '/admin/v1' });
 
   // Simulated partner webhooks are delivered in-process, through the real webhook route and signature check.
   setWebhookSink(async (path, headers, body) => {
     const res = await app.inject({ method: 'POST', url: path, headers, payload: body });
     if (res.statusCode >= 400) app.log.warn({ path, status: res.statusCode, body: res.body }, 'simulated webhook rejected');
   });
+  // Rows that newer releases expect: per-asset switches, treasury rows, new permissions.
+  await ensureAssetRows();
+  await ensureTreasuryRows();
+  await ensureDefaultPermissions();
   if (!wired) {
     wireChainEvents();
     wireKycEvents();

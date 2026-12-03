@@ -48,7 +48,7 @@ export function simAddress(network: Network, seed: string) {
 
 /** Timers that tests can flush or cancel. */
 const timers = new Set<NodeJS.Timeout>();
-function later(ms: number, fn: () => void | Promise<void>) {
+export function later(ms: number, fn: () => void | Promise<void>) {
   const t = setTimeout(async () => {
     timers.delete(t);
     try {
@@ -73,6 +73,10 @@ let webhookSink: WebhookSink = async (path, headers, body) => {
 };
 export function setWebhookSink(sink: WebhookSink) {
   webhookSink = sink;
+}
+/** Deliver a simulated provider webhook (in-process when the app is running). */
+export function deliverWebhook(path: string, headers: Record<string, string>, body: string) {
+  return webhookSink(path, headers, body);
 }
 
 export interface SimPartnerProfile {
