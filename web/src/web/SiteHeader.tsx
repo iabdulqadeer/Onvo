@@ -28,7 +28,7 @@ export function SiteHeader() {
         <div className="site-header__actions">
           {me ? (
             <>
-              <span className="site-header__signin" style={{ fontWeight: 500 }}>
+              <span className="site-header__signin site-header__name" style={{ fontWeight: 500 }}>
                 {me.name || me.email}
               </span>
               <button

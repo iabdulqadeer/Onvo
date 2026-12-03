@@ -46,3 +46,9 @@ screen is open. QR codes (2FA setup, deposit addresses) are real.
 `flutter test` renders every screen and runs the main flows against a fake API
 (`test/fake_api.dart`). `test/live_api_test.dart` runs against a real server
 when `LIVE_API` is set.
+
+`test/responsive_test.dart` renders every screen at six sizes (320×568 up to a
+1366×1024 tablet, portrait and landscape) at text scale 1.0 and 1.3, and fails
+on any overflow or collapsed scroll area. On tablets, app screens sit in a
+centred 640 px column and the sign-in flow in a 480 px column
+(`ContentWidth` in `lib/widgets/app_scaffold.dart`).

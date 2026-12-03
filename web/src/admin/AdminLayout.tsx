@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { LiveBadge } from '../components/states';
 import { useStaff } from './staffAuth';
@@ -18,18 +19,51 @@ export function AdminLayout() {
   const { me, loading, signOut } = useStaff();
   const navigate = useNavigate();
   const location = useLocation();
+  // Below 1024px the sidebar is a drawer opened from the top bar.
+  const [open, setOpen] = useState(false);
+  const menuBtn = useRef<HTMLButtonElement>(null);
+  const firstLink = useRef<HTMLAnchorElement>(null);
+
+  useEffect(() => setOpen(false), [location.pathname]);
+  useEffect(() => {
+    if (!open) return;
+    firstLink.current?.focus();
+    const k = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+        menuBtn.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [open]);
+
   if (loading) return null;
   if (!me) return <Navigate to="/admin/login" replace state={{ from: location.pathname }} />;
+  const current = ADMIN_NAV.find((n) => (n.end ? location.pathname === n.to : location.pathname.startsWith(n.to)));
 
   return (
     <div className="admin">
-      <aside className="admin-side">
+      <header className="admin-top">
+        <p className="admin-side__brand">
+          [BRAND] <span>{current?.label ?? 'Admin'}</span>
+        </p>
+        <LiveBadge as="staff" />
+        <button ref={menuBtn} type="button" className="admin-top__menu" aria-expanded={open} aria-controls="admin-nav" onClick={() => setOpen(true)}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+          Menu
+        </button>
+      </header>
+      <button type="button" className={`admin-scrim${open ? ' admin-scrim--open' : ''}`} aria-label="Close menu" tabIndex={-1} onClick={() => setOpen(false)} />
+      <aside id="admin-nav" className={`admin-side${open ? ' admin-side--open' : ''}`}>
         <p className="admin-side__brand">
           [BRAND] <span>Admin</span>
         </p>
         <nav aria-label="Admin" className="admin-side__nav">
-          {ADMIN_NAV.map((n) => (
-            <NavLink key={n.to} to={n.to} end={n.end}>
+          {ADMIN_NAV.map((n, i) => (
+            <NavLink key={n.to} to={n.to} end={n.end} ref={i === 0 ? firstLink : undefined}>
               {n.label}
             </NavLink>
           ))}
@@ -53,9 +87,9 @@ export function AdminLayout() {
           </div>
         </div>
       </aside>
-      <div className="admin-main">
+      <main className="admin-main">
         <Outlet />
-      </div>
+      </main>
     </div>
   );
 }

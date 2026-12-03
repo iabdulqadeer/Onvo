@@ -5,6 +5,41 @@ import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
 import 'app_icon.dart';
 
+/// Widest a column of app content gets on tablets and in landscape.
+const kContentMaxWidth = 640.0;
+
+/// Widest the sign-up and sign-in forms get.
+const kAuthMaxWidth = 480.0;
+
+/// Centres [child] and caps its width, so phone layouts read well on tablets.
+class ContentWidth extends StatelessWidget {
+  const ContentWidth({
+    super.key,
+    required this.child,
+    this.maxWidth = kContentMaxWidth,
+  });
+
+  final Widget child;
+  final double maxWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    // Side padding rather than Align, so the child keeps tight constraints
+    // (a scrolling body still fills the height).
+    return LayoutBuilder(
+      builder: (context, box) {
+        final side = box.maxWidth.isFinite && box.maxWidth > maxWidth
+            ? (box.maxWidth - maxWidth) / 2
+            : 0.0;
+        return Padding(
+          padding: EdgeInsets.symmetric(horizontal: side),
+          child: child,
+        );
+      },
+    );
+  }
+}
+
 enum AppTab {
   buy('Buy', AppIcons.tabBuy, Routes.buy),
   sell('Sell', AppIcons.tabSell, Routes.sell),
@@ -40,7 +75,11 @@ class AppScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: AppColors.bg,
       appBar: header,
-      body: SafeArea(top: false, bottom: !showTabBar, child: body),
+      body: SafeArea(
+        top: false,
+        bottom: !showTabBar,
+        child: ContentWidth(child: body),
+      ),
       bottomNavigationBar: showTabBar ? _TabBar(current: tab) : null,
     );
   }
@@ -49,13 +88,18 @@ class AppScreen extends StatelessWidget {
 /// 60 px white header with a bottom hairline. Use [AppHeader.brand] for the
 /// top-level Buy/Sell screens, [AppHeader.title] for others.
 class AppHeader extends StatelessWidget implements PreferredSizeWidget {
-  const AppHeader.title(this.title, {super.key, this.back = false, this.trailing}) : brand = false;
+  const AppHeader.title(
+    this.title, {
+    super.key,
+    this.back = false,
+    this.trailing,
+  }) : brand = false;
 
   const AppHeader.brand({super.key})
-      : title = '[BRAND]',
-        brand = true,
-        back = false,
-        trailing = null;
+    : title = '[BRAND]',
+      brand = true,
+      back = false,
+      trailing = null;
 
   final String title;
   final bool brand;
@@ -74,21 +118,37 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
         child: Container(
           height: 60,
           padding: EdgeInsets.only(left: back ? 6 : 20, right: brand ? 12 : 20),
-          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.line))),
+          decoration: const BoxDecoration(
+            border: Border(bottom: BorderSide(color: AppColors.line)),
+          ),
           child: Row(
             children: [
               if (back) ...[
                 IconButton(
                   tooltip: 'Back',
                   onPressed: () => Navigator.of(context).maybePop(),
-                  icon: const AppIcon(AppIcons.back, size: 22, strokeWidth: 2.2, color: AppColors.ink),
+                  icon: const AppIcon(
+                    AppIcons.back,
+                    size: 22,
+                    strokeWidth: 2.2,
+                    color: AppColors.ink,
+                  ),
                 ),
                 const SizedBox(width: 4),
               ],
               Expanded(
                 child: brand
-                    ? Text(title, style: AppText.display(19, weight: FontWeight.w700))
-                    : Semantics(header: true, child: Text(title, style: AppText.body(17, weight: FontWeight.w600))),
+                    ? Text(
+                        title,
+                        style: AppText.display(19, weight: FontWeight.w700),
+                      )
+                    : Semantics(
+                        header: true,
+                        child: Text(
+                          title,
+                          style: AppText.body(17, weight: FontWeight.w600),
+                        ),
+                      ),
               ),
               if (brand)
                 Tooltip(
@@ -98,11 +158,17 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
                     shape: const CircleBorder(),
                     child: InkWell(
                       customBorder: const CircleBorder(),
-                      onTap: () => Navigator.of(context).pushNamed(Routes.account),
+                      onTap: () =>
+                          Navigator.of(context).pushNamed(Routes.account),
                       child: const SizedBox(
                         width: 44,
                         height: 44,
-                        child: Center(child: AppIcon(AppIcons.account, color: AppColors.ink)),
+                        child: Center(
+                          child: AppIcon(
+                            AppIcons.account,
+                            color: AppColors.ink,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -131,7 +197,14 @@ class HeaderTag extends StatelessWidget {
         color: accent ? AppColors.accentSoft : AppColors.fill,
         borderRadius: BorderRadius.circular(20),
       ),
-      child: Text(label, style: AppText.body(13, weight: FontWeight.w600, color: accent ? AppColors.accent : AppColors.ink2)),
+      child: Text(
+        label,
+        style: AppText.body(
+          13,
+          weight: FontWeight.w600,
+          color: accent ? AppColors.accent : AppColors.ink2,
+        ),
+      ),
     );
   }
 }
@@ -150,36 +223,52 @@ class _TabBar extends StatelessWidget {
       ),
       child: SafeArea(
         top: false,
-        child: SizedBox(
-          height: 72,
-          child: Row(
-            children: [
-              for (final t in AppTab.values)
-                Expanded(
-                  child: Semantics(
-                    button: true,
-                    selected: t == current,
-                    child: InkWell(
-                      onTap: t == current ? null : () => Navigator.of(context).pushReplacementNamed(t.route),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          AppIcon(t.icon, size: 22, color: t == current ? AppColors.accent : AppColors.subtle),
-                          const SizedBox(height: 4),
-                          Text(
-                            t.label,
-                            style: AppText.body(
-                              12,
-                              weight: t == current ? FontWeight.w600 : FontWeight.w500,
-                              color: t == current ? AppColors.accent : AppColors.subtle,
+        child: ContentWidth(
+          child: SizedBox(
+            height: 72,
+            child: Row(
+              children: [
+                for (final t in AppTab.values)
+                  Expanded(
+                    child: Semantics(
+                      button: true,
+                      selected: t == current,
+                      child: InkWell(
+                        onTap: t == current
+                            ? null
+                            : () =>
+                                  Navigator.of(context)
+                                      .pushReplacementNamed(t.route),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            AppIcon(
+                              t.icon,
+                              size: 22,
+                              color: t == current
+                                  ? AppColors.accent
+                                  : AppColors.subtle,
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 4),
+                            Text(
+                              t.label,
+                              style: AppText.body(
+                                12,
+                                weight: t == current
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                color: t == current
+                                    ? AppColors.accent
+                                    : AppColors.subtle,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -208,29 +297,42 @@ class AuthScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) => SingleChildScrollView(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: constraints.maxHeight),
-              child: IntrinsicHeight(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(24, topPadding ?? (back ? 8 : 28), 24, 32),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (back)
-                        Transform.translate(
-                          offset: const Offset(-12, 0),
-                          child: IconButton(
-                            tooltip: 'Back',
-                            onPressed: () => Navigator.of(context).maybePop(),
-                            icon: const AppIcon(AppIcons.back, size: 22, strokeWidth: 2.2, color: AppColors.ink),
+        child: ContentWidth(
+          maxWidth: kAuthMaxWidth,
+          child: LayoutBuilder(
+            builder: (context, constraints) => SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                child: IntrinsicHeight(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      24,
+                      topPadding ?? (back ? 8 : 28),
+                      24,
+                      32,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (back)
+                          Transform.translate(
+                            offset: const Offset(-12, 0),
+                            child: IconButton(
+                              tooltip: 'Back',
+                              onPressed: () => Navigator.of(context).maybePop(),
+                              icon: const AppIcon(
+                                AppIcons.back,
+                                size: 22,
+                                strokeWidth: 2.2,
+                                color: AppColors.ink,
+                              ),
+                            ),
                           ),
-                        ),
-                      ...content,
-                      const Spacer(),
-                      ...footer,
-                    ],
+                        ...content,
+                        const Spacer(),
+                        ...footer,
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -244,7 +346,14 @@ class AuthScreen extends StatelessWidget {
 
 /// "Step 1 of 4" eyebrow + big Space Grotesk heading.
 class AuthHeading extends StatelessWidget {
-  const AuthHeading({super.key, required this.title, this.step, this.lead, this.size = 30, this.topGap = 12});
+  const AuthHeading({
+    super.key,
+    required this.title,
+    this.step,
+    this.lead,
+    this.size = 30,
+    this.topGap = 12,
+  });
 
   final String title;
   final String? step;
@@ -259,16 +368,33 @@ class AuthHeading extends StatelessWidget {
       children: [
         SizedBox(height: topGap),
         if (step != null) ...[
-          Text(step!, style: AppText.body(13, weight: FontWeight.w600, color: AppColors.accent)),
+          Text(
+            step!,
+            style: AppText.body(
+              13,
+              weight: FontWeight.w600,
+              color: AppColors.accent,
+            ),
+          ),
           const SizedBox(height: 6),
         ],
         Semantics(
           header: true,
-          child: Text(title, style: AppText.display(size, weight: FontWeight.w700, letterSpacing: -0.01)),
+          child: Text(
+            title,
+            style: AppText.display(
+              size,
+              weight: FontWeight.w700,
+              letterSpacing: -0.01,
+            ),
+          ),
         ),
         if (lead != null) ...[
           const SizedBox(height: 8),
-          Text(lead!, style: AppText.body(15, color: AppColors.muted, height: 1.5)),
+          Text(
+            lead!,
+            style: AppText.body(15, color: AppColors.muted, height: 1.5),
+          ),
         ],
       ],
     );

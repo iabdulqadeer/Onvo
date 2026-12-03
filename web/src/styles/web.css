@@ -415,6 +415,9 @@
   display: grid;
   gap: 16px;
 }
+.offer-card > * {
+  min-width: 0;
+}
 .offer-card {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -431,6 +434,7 @@
 }
 .offer-card__name {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
   font-weight: 700;
@@ -537,5 +541,94 @@
 @media (max-width: 860px) {
   .wallet-grid {
     grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 640px) {
+  .offer-card {
+    grid-template-columns: 1fr;
+    padding: 16px;
+  }
+  .offer-card .btn {
+    width: 100%;
+  }
+  .offer-card__get {
+    font-size: 21px;
+  }
+  .page {
+    padding-top: 24px;
+  }
+  .page__title {
+    font-size: 26px;
+  }
+}
+
+/* Compact header on phones: brand and account actions on one row, nav below. */
+@media (max-width: 720px) {
+  .site-header__inner {
+    gap: 0 16px;
+    padding-top: 8px;
+    padding-bottom: 0;
+  }
+  .brand {
+    flex: 1;
+  }
+  .site-header__actions {
+    order: 2;
+    gap: 4px;
+  }
+  .site-nav {
+    order: 3;
+    flex: 1 1 100%;
+    gap: 0 20px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .site-nav a {
+    padding: 10px 0 12px;
+  }
+  .site-header__cta {
+    padding: 10px 14px;
+    font-size: 14px;
+  }
+  .site-header__name {
+    display: none;
+  }
+  .container {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .hero {
+    padding-top: 32px;
+    gap: 32px;
+  }
+  .trade {
+    padding: 18px;
+  }
+  .wallet-grid {
+    gap: 12px;
+  }
+}
+@media (max-width: 360px) {
+  .site-header__signin {
+    padding: 10px 4px;
+    font-size: 14px;
+  }
+  .hero__title {
+    font-size: 34px;
+  }
+}
+/* Tablets: the hero stacks; keep the trade widget a comfortable width. */
+@media (min-width: 721px) and (max-width: 1023px) {
+  .hero {
+    justify-content: center;
+  }
+  .hero__copy {
+    flex-basis: 100%;
+  }
+  .hero__title {
+    font-size: 48px;
+  }
+  .trade {
+    flex-basis: 520px;
   }
 }

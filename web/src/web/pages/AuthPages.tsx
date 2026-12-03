@@ -225,8 +225,8 @@ export function SignUpPage() {
             ))}
           </select>
         </div>
-        <label className="checkbox" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 14 }}>
-          <input type="checkbox" checked={form.acceptTerms} onChange={(e) => setForm({ ...form, acceptTerms: e.target.checked })} />
+        <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 14 }}>
+          <input type="checkbox" className="checkbox" style={{ flexShrink: 0, marginTop: 1 }} checked={form.acceptTerms} onChange={(e) => setForm({ ...form, acceptTerms: e.target.checked })} />
           <span>I accept the Terms and the Privacy Policy.</span>
         </label>
         <ErrorNote error={signup.error} />

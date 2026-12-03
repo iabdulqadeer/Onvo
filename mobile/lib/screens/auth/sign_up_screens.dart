@@ -360,8 +360,9 @@ class _AltAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(prompt, style: AppText.body(14, color: AppColors.muted)),
           LinkText(action, onTap: () => Navigator.pushNamed(context, route)),
@@ -471,7 +472,8 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> with Busy {
             style: AppText.body(14, color: AppColors.muted),
           )
         else
-          Row(
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text("Didn't get it? Check spam, or ", style: AppText.body(14, color: AppColors.muted)),
               LinkText('resend code', onTap: _resend),

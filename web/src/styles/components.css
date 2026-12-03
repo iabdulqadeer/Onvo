@@ -151,6 +151,8 @@
 /* ---------- Segmented control ---------- */
 .segmented {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 4px;
   padding: 4px;
   border-radius: 10px;
@@ -312,6 +314,19 @@
   font-size: 14px;
 }
 
+/* Labels keep their line unless they are very long; long values (wallet
+   addresses, hashes) wrap instead of pushing the page wider. */
+.kv-row > :first-child {
+  flex-shrink: 0;
+  max-width: 50%;
+}
+
+.kv-row > :last-child {
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: break-word;
+}
+
 .bar {
   display: block;
   height: 8px;
@@ -344,7 +359,9 @@
 
 /* ---------- Tables ---------- */
 .table-wrap {
+  position: relative; /* keeps visually hidden labels inside the scroll box */
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 .table {
   width: 100%;

@@ -85,8 +85,9 @@ class _LoginScreenState extends State<LoginScreen> with Busy {
       ],
       footer: [
         Center(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text('New here? ', style: AppText.body(14, color: AppColors.muted)),
               LinkText('Create an account', onTap: () => Navigator.pushNamed(context, Routes.signUp)),
@@ -242,8 +243,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> with Busy {
             : AppButton(label: 'Send reset code', busy: busy, onPressed: _send),
         const SizedBox(height: 16),
         Center(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text('Remembered it? ', style: AppText.body(14, color: AppColors.muted)),
               LinkText('Log in', onTap: () => Navigator.pushNamedAndRemoveUntil(context, Routes.login, (_) => false)),

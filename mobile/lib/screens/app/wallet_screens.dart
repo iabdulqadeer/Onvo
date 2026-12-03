@@ -199,14 +199,19 @@ class _QuickAction extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             borderRadius: BorderRadius.circular(12),
-            child: SizedBox(
-              height: 56,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 56),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
+                  const SizedBox(height: 8),
                   AppIcon(icon, size: 18, strokeWidth: 2.2, color: Colors.white),
                   const SizedBox(height: 4),
-                  Text(label, style: AppText.body(12.5, weight: FontWeight.w600, color: Colors.white)),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(label, maxLines: 1, style: AppText.body(12.5, weight: FontWeight.w600, color: Colors.white)),
+                  ),
+                  const SizedBox(height: 8),
                 ],
               ),
             ),
@@ -614,8 +619,11 @@ class _SendScreenState extends State<SendScreen> with Busy {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 12,
+                        runSpacing: 2,
                         children: [
                           Text('Amount', style: AppText.label),
                           Row(
